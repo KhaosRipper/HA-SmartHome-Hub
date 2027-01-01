@@ -203,12 +203,12 @@ const initPySrc = fs.readFileSync('custom_components/smarthome_hub/__init__.py',
 const gitignoreSrc = fs.readFileSync('.gitignore', 'utf8');
 
 // Version consistency across manifest.json, __init__.py, core.js, and index.html
-assert.equal(manifestObj.version, '3.9.0', 'manifest.json version must be 3.9.0');
-assert.match(initPySrc, /VERSION\s*=\s*"3\.9\.0"/, '__init__.py VERSION must be 3.9.0');
-assert.match(coreSrc, /const VERSION\s*=\s*'3\.9\.0'/, 'core.js VERSION must be 3.9.0');
-assert.doesNotMatch(indexSrc, /\?v=(3\.[345678]\.)/, 'index.html must not contain old version query params');
-const vMatches = indexSrc.match(/\?v=3\.9\.0/g) || [];
-assert.equal(vMatches.length, 11, 'All 11 eager assets in index.html must use ?v=3.9.0');
+assert.equal(manifestObj.version, '3.9.1', 'manifest.json version must be 3.9.1');
+assert.match(initPySrc, /VERSION\s*=\s*"3\.9\.1"/, '__init__.py VERSION must be 3.9.1');
+assert.match(coreSrc, /const VERSION\s*=\s*'3\.9\.1'/, 'core.js VERSION must be 3.9.1');
+assert.doesNotMatch(indexSrc, /\?v=(3\.[345678]\.|3\.9\.0)/, 'index.html must not contain old version query params');
+const vMatches = indexSrc.match(/\?v=3\.9\.1/g) || [];
+assert.equal(vMatches.length, 11, 'All 11 eager assets in index.html must use ?v=3.9.1');
 assert.doesNotMatch(indexSrc, /src="editor\.js/, 'editor.js must be lazy-loaded, not eager in index.html');
 assert.match(appSrc, /function ensureEditorLoaded\(/, 'app.js must provide ensureEditorLoaded()');
 assert.match(cssSrc, /html\.perf-mode\s+\.card/, 'style.css must define html.perf-mode rules');
@@ -681,4 +681,31 @@ calSandbox.CONFIG.language = 'de';
 calSandbox.CONFIG.theme.uiStyle = 'classic';
 calSandbox.saveDeviceProfile({ uiStyleOverride: 'global' });
 
-console.log('test_editor_search, v3.4.0, v3.5.0, v3.8.0, v3.9.0 & i18n self-tests: ALL PASSED');
+// 10. v3.9.1 Self-Test: Chart Bounds/Labels, Trash Label, Calendar Scroll/Title, Dynamic Device Columns
+const chartsSrc = fs.readFileSync('custom_components/smarthome_hub/panel/charts.js', 'utf8');
+vm.runInContext(chartsSrc + '\nthis.spark = spark; this.wasteType = wasteType; this.devicesCard = devicesCard;', calSandbox);
+
+const flatZeroSvg = calSandbox.spark([0, 0, 0, 0, 0], 't_zero', { fit: true, W: 320, H: 65 });
+assert.ok(!flatZeroSvg.includes('>-0'), 'flat-zero spark() must not render negative Y ticks');
+const posSvg = calSandbox.spark(Array.from({ length: 289 }, (_, i) => 10 + (i % 50) * 5), 't_pos', { fit: true, W: 320, H: 65 });
+assert.ok(!posSvg.includes('>-'), 'non-negative fit spark() must clamp Y lo >= 0');
+const xMatches = [...posSvg.matchAll(/<text x="([\d.]+)" y="\d+" text-anchor="middle"/g)].map(m => parseFloat(m[1]));
+for (let i = 1; i < xMatches.length; i++) {
+  assert.ok(xMatches[i] - xMatches[i - 1] >= 35, `X-axis labels must stay separated (${xMatches[i - 1]} vs ${xMatches[i]})`);
+}
+
+assert.notEqual(calSandbox.wasteType('Schließtag der Deponien und Wertstoffhöfe').label, calSandbox.t('trash.yellow'), 'Deponie closure day must not be tagged as Gelber Sack');
+assert.equal(calSandbox.wasteType('Gelber Sack').label, calSandbox.t('trash.yellow'), 'Gelber Sack must keep yellow label');
+
+calSandbox.CONFIG.calendarHomeStyle = 'agenda';
+assert.ok(calSandbox.homeCalendarCard(7, null, 'home').includes('cal-home-scroll'), 'Home agenda calendar must have cal-home-scroll');
+calSandbox.CONFIG.calendarPageStyle = 'apple';
+const applePageHtml = calSandbox.homeCalendarCard(14, 'Familienkalender · 14 Tage', 'page');
+assert.ok(!applePageHtml.includes('· 14 Tage'), 'Apple calendar page must strip "· 14 Tage" from title');
+
+calSandbox.CONFIG.devices = [{ name: 'Licht A', entity: 'light.a', showOn: ['Home'] }];
+const devNoPwrHtml = calSandbox.devicesCard(null, 'Geräteübersicht', 'geraete');
+assert.ok(devNoPwrHtml.includes('tr-compact'), 'devicesCard must use tr-compact when no power/energy entities exist');
+assert.ok(!devNoPwrHtml.includes('>Leistung<') && !devNoPwrHtml.includes('>Heute<'), 'devicesCard must hide empty Leistung/Heute columns');
+
+console.log('test_editor_search, v3.4.0, v3.5.0, v3.8.0, v3.9.0, v3.9.1 & i18n self-tests: ALL PASSED');

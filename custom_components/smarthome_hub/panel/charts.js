@@ -660,7 +660,14 @@ function spark(ser, id, opt = {}, ser2 = null) {
   let lo, hi;
   if (opt.fit) {
     if (opt.min != null && opt.max != null) { lo = Math.min(opt.min, mn0); hi = Math.max(opt.max, mx0); }
-    else { const p = ((mx0 - mn0) || 1) * 0.2; lo = mn0 - p; hi = mx0 + p; }
+    else if (mn0 === mx0 && mn0 === 0) { lo = 0; hi = 1; }
+    else {
+      const p = ((mx0 - mn0) || 1) * 0.2;
+      lo = mn0 - p;
+      hi = mx0 + p;
+      if (mn0 >= 0) lo = Math.max(0, lo);
+      if (hi <= lo) hi = lo + 1;
+    }
   } else { lo = Math.min(0, mn0); hi = mx0 === lo ? lo + 1 : mx0 * 1.1; }
 
   const pr = 42, pt = 14, pb = 26;
@@ -698,6 +705,7 @@ function spark(ser, id, opt = {}, ser2 = null) {
   const totalSpanMs = (opt.range7 ? 7 : 1) * 24 * 3600e3;
   const ptStepMs = totalSpanMs / Math.max(1, vals1.length - 1);
   let prevDt = null;
+  let lastLabelX = -999;
   const timeLabels = vals1.map((_, i) => {
     const dt = new Date(nowMs - (vals1.length - 1 - i) * ptStepMs);
     const pDt = prevDt;
@@ -706,13 +714,18 @@ function spark(ser, id, opt = {}, ser2 = null) {
       if (pDt && pDt.getDate() === dt.getDate()) return '';
       const x = i * pw / (vals1.length - 1 || 1);
       const tx = Math.min(pw - 14, Math.max(14, x));
+      if (tx - lastLabelX < 30) return '';
+      lastLabelX = tx;
       return `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${pt}" y2="${H - pb}" stroke="rgba(255,255,255,.06)"/><text x="${tx.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#8b8fa8" font-size="10">${esc(fmtDT(dt, getLocale(), { weekday: 'short' }))}</text>`;
     }
     const isHourMark = (!pDt || pDt.getHours() !== dt.getHours()) && (dt.getHours() % 4 === 0) && (dt.getMinutes() === 0 || dt.getMinutes() < 20);
     const isLast = i === vals1.length - 1;
     if (isHourMark || isLast) {
-      const x = (i * pw / (vals1.length - 1 || 1)).toFixed(1);
-      return `<text x="${x}" y="${H - 6}" text-anchor="middle" fill="#8b8fa8" font-size="10">${pad(dt.getHours())}:00</text>`;
+      const x = i * pw / (vals1.length - 1 || 1);
+      if (isLast && x - lastLabelX < 36) return '';
+      if (!isLast && (x - lastLabelX < 38 || pw - x < 34)) return '';
+      lastLabelX = x;
+      return `<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#8b8fa8" font-size="10">${pad(dt.getHours())}:00</text>`;
     }
     return '';
   }).join('');

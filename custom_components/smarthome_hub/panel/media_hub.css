@@ -779,13 +779,20 @@
 }
 
 /* Quick-Pick Genre Chips & Radio Favorites Grid */
+.mh-card {
+  container-type: inline-size;
+}
+
 .mh-genre-chips {
   display: flex;
   align-items: center;
   gap: 6px;
   overflow-x: auto;
   padding-bottom: 2px;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+.mh-genre-chips::-webkit-scrollbar {
+  display: none;
 }
 
 .mh-genre-chip {
@@ -812,6 +819,11 @@
   display: grid;
   grid-template-columns: repeat(var(--mh-radio-cols, 2), minmax(0, 1fr));
   gap: 10px;
+}
+@container (max-width: 360px) {
+  .mh-radio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .mh-radio-cell {

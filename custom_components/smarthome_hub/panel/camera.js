@@ -295,6 +295,7 @@ function syncHeroMedia(r) {
       iframe.src = `${host}/stream.html?src=${encodeURIComponent(resolvedStream)}&mode=webrtc`;
       iframe.allow = 'autoplay; fullscreen';
       iframe.setAttribute('allowfullscreen', 'true');
+      iframe.setAttribute('scrolling', 'no');
       slot.innerHTML = '';
       slot.appendChild(iframe);
       heroMediaState.type = 'webrtc';
@@ -395,7 +396,7 @@ function openLBWebRtc(stream, title) {
   const exactStream = resolveGo2rtcStream(stream, lbs.entity);
   const host = String(CONFIG.go2rtcHost || '').trim().replace(/\/+$/, '');
   const srcUrl = `${host}/stream.html?src=${encodeURIComponent(exactStream)}&mode=webrtc`;
-  body.innerHTML = `<iframe src="${esc(srcUrl)}" class="lb-media lb-iframe" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+  body.innerHTML = `<iframe src="${esc(srcUrl)}" class="lb-media lb-iframe" allow="autoplay; fullscreen" allowfullscreen scrolling="no"></iframe>`;
   lb.classList.add('show');
 }
 
@@ -517,6 +518,7 @@ function initCamObserver() {
             iframe.src = streamUrl;
             iframe.allow = 'autoplay; fullscreen';
             iframe.setAttribute('allowfullscreen', 'true');
+            iframe.setAttribute('scrolling', 'no');
             wrap.innerHTML = '';
             wrap.appendChild(iframe);
             if (badge) { badge.className = 'cam-badge live'; badge.textContent = '● LIVE (RTC)'; }

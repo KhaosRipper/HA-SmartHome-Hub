@@ -482,6 +482,7 @@ function render() {
         banner.dataset.webrtc = r.webrtc || '';
         banner.dataset.cam = r.camera || '';
         banner.dataset.mode = r.cameraMode || 'stream';
+        if (banner.classList) banner.classList.toggle('hero-compact', !isHome);
       }
       const overlaySlot = document.getElementById('hero-overlay-slot');
       if (overlaySlot) {

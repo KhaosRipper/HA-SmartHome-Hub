@@ -212,13 +212,16 @@ function heroOverlayContent() {
   const greetStyle = th.activityColor ? `style="color:${esc(th.activityColor)}"` : '';
   const dtStyle = th.dateTimeColor ? `style="color:${esc(th.dateTimeColor)}"` : '';
 
-  return `<div class="hero-top">
+  const isHomeHero = ui.room === 0;
+  const heroTopHtml = isHomeHero ? `<div class="hero-top">
       <div class="hi" ${hiStyle}>${greet},</div>
       <div class="name-row"><div class="name" ${nameStyle}>${esc(name)} 👋</div></div>
       <div class="greet" ${greetStyle}>${esc(gtxt)}</div>
       ${showHomeBadges ? homeHeaderBadges() : ''}
       ${CONFIG.showDateTime ? `<div class="datetime" ${dtStyle}><span id="hub-date">${esc(dateText)}</span><span class="sep">•</span><span><span id="hub-time">${esc(timeText)}</span>${t('cal.clock_suffix')}</span></div>` : ''}
-    </div>
+    </div>` : '';
+
+  return `${heroTopHtml}
     <div class="hero-bottom">
       <div class="pills">${pills}</div>
       <h2>${esc(r.name)}</h2>
@@ -259,6 +262,9 @@ function devicesCard(customFilterRoom = null, customTitle = null, tabFilter = 'g
   if (!list.length && !ui.editMode && ctx.pageId) return '';
   const infos = list.map(d => ({ d, i: devInfo(d) }));
   const active = infos.filter(x => x.i.on).length;
+  const hasPower = list.some(d => !!d.power);
+  const hasEnergy = list.some(d => !!d.energy);
+  const trCls = !hasPower && !hasEnergy ? 'tr-compact' : (!hasPower ? 'tr-no-pwr' : (!hasEnergy ? 'tr-no-eng' : ''));
   const today = fmtDT(new Date(), getLocale(), { day: '2-digit', month: 'short', year: 'numeric' });
   const rows = infos.map(({ d, i }) => {
     const p = d.power ? num(d.power) : null, e = d.energy ? num(d.energy) : null;
@@ -267,20 +273,20 @@ function devicesCard(customFilterRoom = null, customTitle = null, tabFilter = 'g
     const domType = dom(d.entity);
     const hasRichDetail = ['light', 'media_player', 'climate', 'cover'].includes(domType);
     const locLabel = typeof formatItemShowOnSummary === 'function' ? formatItemShowOnSummary(d) : (d.room || '');
-    return `<div class="tr">
+    return `<div class="tr ${trCls}">
       <div class="dv dv-clickable" data-act="devDetail" data-e="${esc(d.entity)}" data-name="${esc(d.name)}" title="${esc(tr('Antippen für Feinsteuerung & Details', 'Tap for controls & details'))}">
         <div class="dvi ${i.on ? 'on' : ''}">${ic(devIcon(d), 17)}</div>
         <div style="min-width:0"><b>${esc(d.name)} ${hasRichDetail ? '<span class="dv-hint">⚙</span>' : ''}</b><small>${esc(locLabel)}</small></div>
       </div>
       <div class="st ${i.cls}" data-act="devDetail" data-e="${esc(d.entity)}" data-name="${esc(d.name)}" style="cursor:pointer"><i></i>${esc(i.label)}</div>
-      <div>${p == null ? '—' : fmt(p, 0) + ' W'}</div>
+      ${hasPower ? `<div>${p == null ? '—' : fmt(p, 0) + ' W'}</div>` : ''}
       <div>${since ? `<span class="rt" data-since="${since}"></span>` : '—'}</div>
-      <div>${e == null ? '—' : fmt(e, 1) + ' kWh'}</div>
+      ${hasEnergy ? `<div>${e == null ? '—' : fmt(e, 1) + ' kWh'}</div>` : ''}
       <div class="sw ${i.on ? 'on' : ''} ${canToggle ? '' : 'dis'}" data-act="dev" data-e="${esc(d.entity)}"><i></i></div></div>`;
   }).join('');
   return `<section class="card"><div class="ch"><div><b>${esc(effTitle)}</b> <span class="mut sm" style="color:var(--acc2)">&nbsp;${t('klima.active_count', { n: active })}</span></div>
     <div style="display:flex;gap:8px">${customFilterRoom === null && tabFilter === 'geraete' ? `<button class="iconbtn ${ui.showAll ? 'on' : ''}" data-act="all">${ic('filter', 14)}${ui.showAll ? t('dev.all_rooms') : t('dev.this_room')}</button>` : ''}<span class="iconbtn">${today}</span></div></div>
-    <div class="tr h"><div>${t('dev.col_device')}</div><div>${t('dev.col_status')}</div><div>${t('dev.col_power')}</div><div>${t('dev.col_runtime')}</div><div>${t('dev.col_today')}</div><div></div></div>
+    <div class="tr h ${trCls}"><div>${t('dev.col_device')}</div><div>${t('dev.col_status')}</div>${hasPower ? `<div>${t('dev.col_power')}</div>` : ''}<div>${t('dev.col_runtime')}</div>${hasEnergy ? `<div>${t('dev.col_today')}</div>` : ''}<div></div></div>
     ${rows || `<div class="mut" style="padding:18px 6px">${tr('Keine Geräte für diese Seite / diesen Raum zugeordnet.', 'No devices assigned to this page / room.')}</div>`}</section>`;
 }
 
@@ -610,11 +616,11 @@ function metricCard(m) {
   }
 
   const chartHtml = (m.showChart !== false && m.chart)
-    ? `<div class="chart clickable" data-act="chartModal" data-type="metric" data-mid="${esc(m.id)}" title="${tr('Antippen für Großansicht', 'Tap for full view')}">${spark(series[m.chart], m.id, { unit: m.chartUnit || m.unit || '', dec: m.decimals ?? 1 }, series[m.chart + '_yest'])}</div>`
+    ? `<div class="chart clickable" data-act="chartModal" data-type="metric" data-mid="${esc(m.id)}" title="${tr('Antippen für Großansicht', 'Tap for full view')}">${spark(series[m.chart], m.id, { W: 380, H: 92, unit: m.chartUnit || m.unit || '', dec: m.decimals ?? 1 }, series[m.chart + '_yest'])}</div>`
     : '';
 
   return `<section class="card"><div class="ch"><b>${esc(tDefault(m.title))}</b><span class="mut sm">${headRight}</span></div>
-    <div class="mv"><div><span class="big">${fmt(v, m.decimals ?? 1)}</span><span class="unit">${esc(m.unit)}</span><div class="m-sub">${trendHtml}${liveText}</div></div>
+    <div class="mv"><div class="mv-head"><div><span class="big">${fmt(v, m.decimals ?? 1)}</span><span class="unit">${esc(m.unit)}</span></div><div class="m-sub">${trendHtml}${liveText}</div></div>
     ${chartHtml}</div>${extraHTML}</section>`;
 }
 
@@ -699,11 +705,11 @@ function securityCard(customTitle = null) {
     return `<button class="tile ${locked ? '' : 'warn'}" data-act="doorEntity" data-e="${esc(l.entity)}" data-name="${esc(lName)}">${ic(locked ? 'lock' : 'unlock', 18)}<span style="min-width:0"><b>${esc(lName)}</b><small>${locked ? t('state.locked') : t('state.unlocked')}${cardBatHtml}</small></span></button>`;
   }).join('');
 
-  return `<section class="card"><div class="ch"><div><b>${esc(tDefault(customTitle || t('sec.title')))}</b><div class="sm" style="color:${allOk ? 'var(--ok)' : 'var(--warn)'}">${allOk ? tr('Alle Systeme aktiv', 'All systems active') : tr('Bitte prüfen', 'Please check')}</div></div></div>
+  return `<section class="card tiles-card sec-card"><div class="ch"><div><b>${esc(tDefault(customTitle || t('sec.title')))}</b><div class="sm" style="color:${allOk ? 'var(--ok)' : 'var(--warn)'}">${allOk ? tr('Alle Systeme aktiv', 'All systems active') : tr('Bitte prüfen', 'Please check')}</div></div></div>
     <div class="tiles">
       ${lockTiles}
-      <div class="tile ${openW ? 'warn' : ''}">${ic('window', 18)}<span><b>${tr('Fenster & Türen', 'Windows & Doors')}</b><small>${openW ? t('hero.open_count', { n: openW }) : t('sec.closed')}</small></span></div>
-      <button class="tile" data-act="nav" data-view="kameras">${ic('camera', 18)}<span><b>${t('nav.cameras')}</b><small>${t('klima.active_count', { n: camOn })}</small></span></button></div></section>`;
+      <div class="tile ${openW ? 'warn' : ''}">${ic('window', 18)}<span style="min-width:0;overflow:hidden"><b>${tr('Fenster & Türen', 'Windows & Doors')}</b><small>${openW ? t('hero.open_count', { n: openW }) : t('sec.closed')}</small></span></div>
+      <button class="tile" data-act="nav" data-view="kameras">${ic('camera', 18)}<span style="min-width:0;overflow:hidden"><b>${t('nav.cameras')}</b><small>${t('klima.active_count', { n: camOn })}</small></span></button></div></section>`;
 }
 
 /* ---------- BEDINGTE WARN-KARTEN (Conditional Alerts & Vorabend-Müllerinnerung) ---------- */
@@ -857,13 +863,13 @@ function ventilationCard(forceShow = false, filterRoom = null, customTitle = nul
     let ok = false;
     if (outAH != null && inAH != null) {
       if (outAH < inAH - 0.5) {
-        advice = tr('Lüften empfohlen (Außenluft trockener)', 'Ventilate (outdoor air drier)');
+        advice = tr('🌬️ Lüften', '🌬️ Ventilate');
         ok = true;
       } else if (outAH > inAH + 0.5) {
-        advice = tr('Fenster schließen (Außenluft feuchter)', 'Keep closed (outdoor air more humid)');
+        advice = tr('Fenster zu', 'Keep closed');
         ok = false;
       } else {
-        advice = tr('Gleiche Feuchte (Neutral)', 'Equal humidity (Neutral)');
+        advice = tr('Neutral', 'Neutral');
         ok = true;
       }
     }
@@ -912,18 +918,18 @@ function ventilationCard(forceShow = false, filterRoom = null, customTitle = nul
   }
 
   const roomRows = rooms.map(r => `
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:12px">
-      <div>
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:12px">
+      <div style="min-width:0;flex:1">
         <b>${esc(r.name)}</b>
         <div class="mut sm">${r.inT != null ? fmt(r.inT, 1) + '°C' : ''} · ${r.inH != null ? fmt(r.inH, 0) + '%' : ''} ${r.inAH != null ? '(' + r.inAH + ' g/m³)' : ''}</div>
       </div>
-      <div style="text-align:right">
-        <span class="pill ${r.ok ? 'on' : ''}" style="font-size:10px;padding:3px 8px">${esc(r.advice)}</span>
+      <div style="text-align:right;flex-shrink:0">
+        <span class="pill ${r.ok ? 'on' : ''}" style="font-size:10px;padding:3px 9px" title="${esc(r.advice)}">${esc(r.advice)}</span>
       </div>
     </div>`).join('');
 
   return `<section class="card">
-    <div class="ch">
+    <div class="ch" style="flex-wrap:wrap;gap:4px 10px">
       <div style="display:flex;align-items:center;gap:8px">
         <span style="font-size:18px">${generalOk ? '🍃' : '🛑'}</span>
         <b>${esc(tDefault(customTitle || t('vent.title')))}</b>
@@ -1160,7 +1166,7 @@ function lightsCard(filterGroup = null, customTitle = null) {
       <button type="button" class="tile-dots-btn" data-act="lgrpDetail" data-i="${idx}" title="${tr('Details, Helligkeit & Ausnahmen', 'Details, brightness & exclusions')}">⋯</button>
     </div>`;
   }).join('');
-  return `<section class="card"><div class="ch"><b>${esc(titleTxt)}</b><div class="sw ${main.on ? 'on' : ''}" data-act="lgrpMain" data-ents="${esc(mainEnts.join(','))}" title="${tr('Hauptschalter', 'Master switch')}"><i></i></div></div><div class="tiles">${tiles}</div></section>`;
+  return `<section class="card tiles-card"><div class="ch"><b>${esc(titleTxt)}</b><div class="sw ${main.on ? 'on' : ''}" data-act="lgrpMain" data-ents="${esc(mainEnts.join(','))}" title="${tr('Hauptschalter', 'Master switch')}"><i></i></div></div><div class="tiles">${tiles}</div></section>`;
 }
 
 function getCoreNav() {
@@ -1584,7 +1590,7 @@ function klimaView() {
       const key = '24:' + c.entity + (c.attr ? ':' + c.attr : '');
       const s = S(c.entity), a = (s && s.attributes) || {};
       const unit = (c.title || '').includes('Luftfeucht') ? '%' : (a.unit_of_measurement || '°C');
-      return `<div class="kc" style="cursor:pointer;border-radius:10px;padding:6px;margin:6px -6px 0;transition:background .15s" onmouseover="this.style.background='rgba(255,255,255,.05)'" onmouseout="this.style.background='transparent'" data-act="chartModal" data-type="klima" data-entity="${esc(c.entity)}" data-attr="${esc(c.attr || '')}" data-name="${esc(tDefault(c.title || ''))}" data-unit="${esc(unit)}" data-dec="${c.decimals ?? 1}" title="${tr('Antippen für Großansicht', 'Tap for full view')}">
+      return `<div class="kc" style="cursor:pointer;border-radius:10px;padding:6px;margin:6px -6px 0;transition:background-color .15s" data-act="chartModal" data-type="klima" data-entity="${esc(c.entity)}" data-attr="${esc(c.attr || '')}" data-name="${esc(tDefault(c.title || ''))}" data-unit="${esc(unit)}" data-dec="${c.decimals ?? 1}" title="${tr('Antippen für Großansicht', 'Tap for full view')}">
         <div class="kct" style="pointer-events:none"><span>${esc(tDefault(c.title || ''))}</span><span class="mut sm">24 h</span></div>
         <div style="pointer-events:none">${spark(series[key], 'k' + c.entity + (c.attr || ''), { fit: true, min: c.min, max: c.max, W: 320, H: 90, dec: c.decimals, unit })}</div></div>`;
     }).join('');
@@ -1918,7 +1924,7 @@ function klimaRoomSingleCard(filterRoom = '', customTitle = null) {
       const key = '24:' + c.entity + (c.attr ? ':' + c.attr : '');
       const s = S(c.entity), a = (s && s.attributes) || {};
       const unit = (c.title || '').includes('Luftfeucht') ? '%' : (a.unit_of_measurement || '°C');
-      return `<div class="kc" style="cursor:pointer;border-radius:10px;padding:6px;margin:6px -6px 0;transition:background .15s" onmouseover="this.style.background='rgba(255,255,255,.05)'" onmouseout="this.style.background='transparent'" data-act="chartModal" data-type="klima" data-entity="${esc(c.entity)}" data-attr="${esc(c.attr || '')}" data-name="${esc(tDefault(c.title || ''))}" data-unit="${esc(unit)}" data-dec="${c.decimals ?? 1}" title="${tr('Antippen für Großansicht', 'Tap for full view')}">
+      return `<div class="kc" style="cursor:pointer;border-radius:10px;padding:6px;margin:6px -6px 0;transition:background-color .15s" data-act="chartModal" data-type="klima" data-entity="${esc(c.entity)}" data-attr="${esc(c.attr || '')}" data-name="${esc(tDefault(c.title || ''))}" data-unit="${esc(unit)}" data-dec="${c.decimals ?? 1}" title="${tr('Antippen für Großansicht', 'Tap for full view')}">
         <div class="kct" style="pointer-events:none"><span>${esc(tDefault(c.title || ''))}</span><span class="mut sm">24 h</span></div>
         <div style="pointer-events:none">${spark(series[key], 'k' + c.entity + (c.attr || ''), { fit: true, min: c.min, max: c.max, W: 320, H: 90, dec: c.decimals, unit })}</div></div>`;
     }).join('');
@@ -2695,6 +2701,7 @@ function wasteType(summary) {
   const value = String(summary || '').trim();
   if (/strauch|astwerk|grüngut|gruengut|gartenabfall/i.test(value)) return { label: t('trash.green'), icon: 'leaf', color: '#84cc16' };
   if (/bio|braune tonne|kompost/i.test(value)) return { label: t('trash.bio'), icon: 'leaf', color: '#a16207' };
+  if (/schlie[ßs]tag|deponie|wertstoffh[öo]f/i.test(value)) return { label: t('trash.general'), icon: 'cal', color: '#9ca3af' };
   if (/gelbe tonne|gelber sack|wertstoff|recycling|dual/i.test(value)) return { label: t('trash.yellow'), icon: 'trash', color: '#fbbf24' };
   if (/glas|altglas/i.test(value)) return { label: t('trash.glass'), icon: 'trash', color: '#2dd4bf' };
   if (/grüne tonne|blaue tonne|papier|pappe/i.test(value)) return { label: t('trash.paper'), icon: 'cal', color: '#60a5fa' };
@@ -3073,7 +3080,11 @@ function homeCalendarCard(daysCount = 7, customTitle = null, ctxType = 'home', o
   const defaultTitle = (style === 'month' || style === 'apple')
     ? t('cal.page_title')
     : t('cal.sub_days', { n: effDays });
-  const title = tDefault(customTitle) || defaultTitle;
+  const rawTitle = tDefault(customTitle) || defaultTitle;
+  const title = (style === 'month' || style === 'apple')
+    ? rawTitle.replace(/\s*·\s*\d+\s*(Tage|Days)\s*$/i, '')
+    : rawTitle;
+  const listScrollCls = ctxType === 'home' ? ' cal-home-scroll' : '';
   const switcherHtml = buildCalendarViewSwitcherHtml(style, ctxType);
 
   // Für Apple & Monat: Monatsdaten aus Cache holen (oder asynchron nachladen)
@@ -3212,7 +3223,7 @@ function homeCalendarCard(daysCount = 7, customTitle = null, ctxType = 'home', o
           return `<div class="home-agenda-row ${d.isToday ? 'is-today' : ''}" style="--agenda-accent:${esc(d.events[0]?.color || '#34d399')}"><div class="home-agenda-date">${esc(d.dayLabel)}<br>${esc(d.dateLabel)}</div><div class="home-agenda-main">${eventHtml}</div></div>`;
         }).join('')
       : `<div class="home-agenda-empty">${t('cal.no_events_next_days', { n: effDays })}</div>`;
-    return `<section class="card home-agenda cal-card cal-style-agenda" data-cal-style="agenda"><div class="ch cal-hdr"><b>${esc(title)}</b>${switcherHtml}</div><div class="home-agenda-list">${rows}</div></section>`;
+    return `<section class="card home-agenda cal-card cal-style-agenda" data-cal-style="agenda"><div class="ch cal-hdr"><b>${esc(title)}</b>${switcherHtml}</div><div class="home-agenda-list${listScrollCls}">${rows}</div></section>`;
   }
 
   // 3. google (Google-Kalender-Stil: Farbige abgerundete Termin-Pillen, Rasterlinien, rote aktuelle Tages-/Zeitlinie)
@@ -3269,7 +3280,7 @@ function homeCalendarCard(daysCount = 7, customTitle = null, ctxType = 'home', o
       : `<small>${t('cal.no_events')}</small>`;
     return `<div class="home-agenda-row ${d.isToday ? 'is-today' : ''}" style="--agenda-accent:#F1C40F"><div class="home-agenda-date">${esc(d.dayLabel)}<br>${esc(d.dateLabel)}</div><div class="home-agenda-main">${eventHtml}</div></div>`;
   }).join('');
-  return `<section class="card home-agenda cal-card cal-style-list" data-cal-style="list"><div class="ch cal-hdr"><b>${esc(title)}</b>${switcherHtml}</div><div class="home-agenda-list">${dayRows}</div></section>`;
+  return `<section class="card home-agenda cal-card cal-style-list" data-cal-style="list"><div class="ch cal-hdr"><b>${esc(title)}</b>${switcherHtml}</div><div class="home-agenda-list${listScrollCls}">${dayRows}</div></section>`;
 }
 function homeTrashCard(maxDays = 2, maxItems = 6, subtitle = null) {
   const calCfg = CONFIG.calendars || {};
