@@ -203,12 +203,12 @@ const initPySrc = fs.readFileSync('custom_components/smarthome_hub/__init__.py',
 const gitignoreSrc = fs.readFileSync('.gitignore', 'utf8');
 
 // Version consistency across manifest.json, __init__.py, core.js, and index.html
-assert.equal(manifestObj.version, '3.9.2', 'manifest.json version must be 3.9.2');
-assert.match(initPySrc, /VERSION\s*=\s*"3\.9\.2"/, '__init__.py VERSION must be 3.9.2');
-assert.match(coreSrc, /const VERSION\s*=\s*'3\.9\.2'/, 'core.js VERSION must be 3.9.2');
-assert.doesNotMatch(indexSrc, /\?v=(3\.[345678]\.|3\.9\.[01])/, 'index.html must not contain old version query params');
-const vMatches = indexSrc.match(/\?v=3\.9\.2/g) || [];
-assert.equal(vMatches.length, 11, 'All 11 eager assets in index.html must use ?v=3.9.2');
+assert.equal(manifestObj.version, '3.9.3', 'manifest.json version must be 3.9.3');
+assert.match(initPySrc, /VERSION\s*=\s*"3\.9\.3"/, '__init__.py VERSION must be 3.9.3');
+assert.match(coreSrc, /const VERSION\s*=\s*'3\.9\.3'/, 'core.js VERSION must be 3.9.3');
+assert.doesNotMatch(indexSrc, /\?v=(3\.[345678]\.|3\.9\.[012])/, 'index.html must not contain old version query params');
+const vMatches = indexSrc.match(/\?v=3\.9\.3/g) || [];
+assert.equal(vMatches.length, 11, 'All 11 eager assets in index.html must use ?v=3.9.3');
 assert.doesNotMatch(indexSrc, /src="editor\.js/, 'editor.js must be lazy-loaded, not eager in index.html');
 assert.match(appSrc, /function ensureEditorLoaded\(/, 'app.js must provide ensureEditorLoaded()');
 assert.match(cssSrc, /html\.perf-mode\s+\.card/, 'style.css must define html.perf-mode rules');
@@ -722,4 +722,14 @@ assert.match(cameraSrc, /function mountCamIframe\(/, 'camera.js must keep mountC
 assert.match(cameraSrc, /data-stream="\$\{esc\(resolvedStream\)\}"/, 'kamerasView must include data-stream on .cam-wrap');
 assert.match(cssSrc, /@container\s*\(max-width:\s*440px\)\s*\{\s*\.cal-switcher/, 'style.css must keep .cal-switcher on one row inside narrow cards');
 
-console.log('test_editor_search, v3.4.0, v3.5.0, v3.8.0, v3.9.0, v3.9.1, v3.9.2 & i18n self-tests: ALL PASSED');
+// 12. v3.9.3 Self-Test: Tablet Energy + Lights Compact Fit, editor.js widgetTypeOptgroupsHtml scope fix
+assert.match(viewsSrc, /<section class="card weather-card">/, 'weatherCard must carry weather-card class');
+assert.match(viewsSrc, /<section class="card metric-card">/, 'metricCard must carry metric-card class');
+assert.match(viewsSrc, /<section class="card tiles-card lights-card">/, 'lightsCard must carry lights-card class');
+assert.match(viewsSrc, /<div class="mv-info">/, 'metricCard must restore side-by-side .mv-info layout');
+assert.match(cssSrc, /\.tiles-card:not\(\.lights-card\) \.tiles\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}/, '2-col container wrap must spare .lights-card');
+assert.match(cssSrc, /@media \(max-height: 860px\) and \(min-width: 900px\)\{/, 'style.css must define compact tablet-height media query');
+assert.match(editorSrc, /^function widgetTypeOptgroupsHtml\(/m, 'widgetTypeOptgroupsHtml must live at module scope so _buildKalender/search never throw ReferenceError');
+assert.equal((viewsSrc.match(/class="card weather-card"/g) || []).length, 1, 'Only weatherCard should carry weather-card class');
+
+console.log('test_editor_search, v3.4.0, v3.5.0, v3.8.0, v3.9.0, v3.9.1, v3.9.2, v3.9.3 & i18n self-tests: ALL PASSED');

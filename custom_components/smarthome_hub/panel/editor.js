@@ -146,6 +146,12 @@ const WIDGET_TYPE_GROUPS = [
   }
 ];
 
+function widgetTypeOptgroupsHtml(currentType) {
+  return WIDGET_TYPE_GROUPS.map(grp =>
+    `<optgroup label="${esc(grp.group)}">${grp.items.map(([v, l]) => `<option value="${esc(v)}" ${currentType === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</optgroup>`
+  ).join('');
+}
+
 const EDITOR_EN_MAP = {
   '🎨 Design-Vorlagen, Farben & Form': '🎨 Theme Presets, Colors & Shape',
   'Wähle ein fertiges Farbschema per 1-Klick oder passe Farben, Rundungen und Abstände frei an.': 'Pick a ready-made color theme with 1 click or customize colors, corner radius, and spacing.',
@@ -794,10 +800,6 @@ function renderCfgModal(preserveScroll = true) {
 
   const _buildLayout = () => {
   // ---------- TAB 2: LAYOUT & PLATZIERUNG ----------
-  const widgetTypeOptgroupsHtml = currentType => WIDGET_TYPE_GROUPS.map(grp =>
-    `<optgroup label="${esc(grp.group)}">${grp.items.map(([v, l]) => `<option value="${esc(v)}" ${currentType === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</optgroup>`
-  ).join('');
-
   const dLayout = cfgDraft.dashboardLayout || DEFAULT_DASHBOARD_LAYOUT();
   const isGrid12 = cfgDraft.dashboardLayoutMode === 'grid12';
   const dashColsParsed = parseColsMode(cfgDraft.dashboardCols || '2-asym', 'asym', 2);

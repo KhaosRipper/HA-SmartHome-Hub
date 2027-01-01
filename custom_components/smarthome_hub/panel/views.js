@@ -476,7 +476,7 @@ function weatherCard(c) {
     ? renderRainMiniTimeline()
     : '';
 
-  return `<section class="card"><div class="ch"><b>${esc(title)}</b><span class="mut sm">${t('klima.actual')}</span></div>
+  return `<section class="card weather-card"><div class="ch"><b>${esc(title)}</b><span class="mut sm">${t('klima.actual')}</span></div>
     <div class="weather-now"><div class="weather-symbol">${symbol}</div><div><div class="weather-temp">${tempVal == null || isNaN(tempVal) ? '—' : fmt(tempVal, 1)}<sup>${esc(tempUnit)}</sup></div><div class="mut sm">${esc(condText)}</div></div></div>
     ${detailsHtml ? `<div class="two">${detailsHtml}</div>` : ''}
     ${rainMiniHtml}
@@ -578,7 +578,7 @@ function metricCard(m) {
   const cv = num(m.chart);
   if (m.showLive !== false && m.chart) {
     if (m.subButtons && m.subButtons.length) {
-      liveText = `<div class="mut sm" style="margin-top:6px">${t('energy.live')}: ${cv != null ? fmt(cv, 0) + ' ' + (m.chartUnit || 'W') : '—'}</div>`;
+      liveText = `<div class="mut sm">${t('energy.live')}: ${cv != null ? fmt(cv, 0) + ' ' + (m.chartUnit || 'W') : '—'}</div>`;
     } else if (m.mode !== 'last' && m.chartUnit && cv != null) {
       headRight = `${t('energy.today')} · ${fmt(cv, 0)} ${esc(m.chartUnit)}`;
     }
@@ -612,15 +612,15 @@ function metricCard(m) {
 
   if (m.showSubButtons !== false && m.subButtons && m.subButtons.length) {
     const btns = m.subButtons.map(b => `<button class="iconbtn" style="flex:1;justify-content:center;border-color:transparent;background:rgba(255,255,255,.04);color:var(--${b.color || 'acc2'})" data-act="energymodal" data-mid="${esc(m.id)}" data-bid="${esc(b.id)}">${ic(b.icon, 15)} <span style="color:var(--txt)">${esc(tDefault(b.name))}</span></button>`).join('');
-    extraHTML = `<div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap">${btns}</div>`;
+    extraHTML = `<div class="mv-btns">${btns}</div>`;
   }
 
   const chartHtml = (m.showChart !== false && m.chart)
-    ? `<div class="chart clickable" data-act="chartModal" data-type="metric" data-mid="${esc(m.id)}" title="${tr('Antippen für Großansicht', 'Tap for full view')}">${spark(series[m.chart], m.id, { W: 380, H: 92, unit: m.chartUnit || m.unit || '', dec: m.decimals ?? 1 }, series[m.chart + '_yest'])}</div>`
+    ? `<div class="chart clickable" data-act="chartModal" data-type="metric" data-mid="${esc(m.id)}" title="${tr('Antippen für Großansicht', 'Tap for full view')}">${spark(series[m.chart], m.id, { W: 190, H: 74, unit: m.chartUnit || m.unit || '', dec: m.decimals ?? 1 }, series[m.chart + '_yest'])}</div>`
     : '';
 
-  return `<section class="card"><div class="ch"><b>${esc(tDefault(m.title))}</b><span class="mut sm">${headRight}</span></div>
-    <div class="mv"><div class="mv-head"><div><span class="big">${fmt(v, m.decimals ?? 1)}</span><span class="unit">${esc(m.unit)}</span></div><div class="m-sub">${trendHtml}${liveText}</div></div>
+  return `<section class="card metric-card"><div class="ch"><b>${esc(tDefault(m.title))}</b><span class="mut sm">${headRight}</span></div>
+    <div class="mv"><div class="mv-info"><div><span class="big">${fmt(v, m.decimals ?? 1)}</span><span class="unit">${esc(m.unit)}</span></div><div class="m-sub">${trendHtml}${liveText}</div></div>
     ${chartHtml}</div>${extraHTML}</section>`;
 }
 
@@ -1166,7 +1166,7 @@ function lightsCard(filterGroup = null, customTitle = null) {
       <button type="button" class="tile-dots-btn" data-act="lgrpDetail" data-i="${idx}" title="${tr('Details, Helligkeit & Ausnahmen', 'Details, brightness & exclusions')}">⋯</button>
     </div>`;
   }).join('');
-  return `<section class="card tiles-card"><div class="ch"><b>${esc(titleTxt)}</b><div class="sw ${main.on ? 'on' : ''}" data-act="lgrpMain" data-ents="${esc(mainEnts.join(','))}" title="${tr('Hauptschalter', 'Master switch')}"><i></i></div></div><div class="tiles">${tiles}</div></section>`;
+  return `<section class="card tiles-card lights-card"><div class="ch"><b>${esc(titleTxt)}</b><div class="sw ${main.on ? 'on' : ''}" data-act="lgrpMain" data-ents="${esc(mainEnts.join(','))}" title="${tr('Hauptschalter', 'Master switch')}"><i></i></div></div><div class="tiles">${tiles}</div></section>`;
 }
 
 function getCoreNav() {
