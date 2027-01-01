@@ -606,6 +606,7 @@
     return fallbackHass;
   }
 
+  let _ytExtraSensorCache = null;
   function extractYtubeResultsFromStates(hassObj, ytEntity) {
     const states = hassObj && hassObj.states;
     if (!states) return [];
@@ -614,14 +615,20 @@
     if (Array.isArray(direct) && direct.length) return direct;
 
     const objId = String(ytEntity || '').replace(/^media_player\./, '');
-    const extraCandidates = [
-      `sensor.${objId}_extra`,
-      ...Object.keys(states).filter(id => id.startsWith('sensor.') && id.includes('ytube') && id.endsWith('_extra'))
-    ];
-    for (const eid of extraCandidates) {
-      const attrs = states[eid] && states[eid].attributes;
+    const primary = `sensor.${objId}_extra`;
+    const check = eid => {
+      const attrs = eid && states[eid] && states[eid].attributes;
       const list = attrs && (attrs.search_results || attrs.search);
-      if (Array.isArray(list) && list.length) return list;
+      return Array.isArray(list) && list.length ? list : null;
+    };
+    let hit = check(primary) || (_ytExtraSensorCache && check(_ytExtraSensorCache));
+    if (hit) return hit;
+
+    for (const id in states) {
+      if (id.startsWith('sensor.') && id.includes('ytube') && id.endsWith('_extra')) {
+        hit = check(id);
+        if (hit) { _ytExtraSensorCache = id; return hit; }
+      }
     }
     return [];
   }
@@ -663,7 +670,12 @@
     const ytEntity = mhCfg.providers.ytube_free.entity;
     const useLiveHass = getLiveHass(hass) === hass;
     const readResults = () => extractYtubeResultsFromStates(useLiveHass ? getLiveHass(hass) : hass, ytEntity);
-    const prevRaw = JSON.stringify(readResults() || null);
+    const ytSig = arr => {
+      if (!Array.isArray(arr) || !arr.length) return '';
+      const f = arr[0] || {}, l = arr[arr.length - 1] || {};
+      return `${arr.length}:${f.id || f.videoId || f.title || ''}:${l.id || l.videoId || l.title || ''}`;
+    };
+    const prevSig = ytSig(readResults());
     try {
       await callService(hass, 'ytube_music_player', 'search', {
         entity_id: ytEntity,
@@ -672,8 +684,8 @@
       // Poll fresh HA states (up to ~1.6s) since ytube_music_player updates attributes asynchronously
       let results = readResults();
       for (let i = 0; i < 8; i++) {
-        const curRaw = JSON.stringify(results || null);
-        if (Array.isArray(results) && results.length && curRaw !== prevRaw) break;
+        const curSig = ytSig(results);
+        if (curSig && curSig !== prevSig) break;
         await new Promise(r => setTimeout(r, 200));
         results = readResults();
       }

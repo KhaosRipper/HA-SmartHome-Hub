@@ -111,18 +111,19 @@ async function refreshWeatherForecast(force = false) {
       dailyList = Array.from(byDay.values());
     }
 
+    const changed = weatherForecastState.days.length !== dailyList.slice(0, 8).length || weatherForecastState.hourly.length !== hourlyList.length || weatherForecastState.loadedAt === 0;
     weatherForecastState.days = dailyList.slice(0, 8);
     weatherForecastState.hourly = hourlyList;
     weatherForecastState.entity = fcEntity;
     weatherForecastState.loadedAt = Date.now();
     if (weatherForecastState.selectedDay >= weatherForecastState.days.length) weatherForecastState.selectedDay = 0;
+    if (changed && typeof tick === 'function') tick(true);
   } catch (err) {
     weatherForecastState.error = `Vorhersage nicht abrufbar (${fcEntity}).`;
     weatherForecastState.loadedAt = Date.now();
   } finally {
     weatherForecastState.loading = false;
     if (sm.open && sm.mode === 'weather') renderWeatherModal();
-    tick(true);
   }
 }
 
@@ -352,7 +353,7 @@ async function loadSeries(id, mode, hours, attr, offsetDays = 0) {
   const res = await h.callApi('GET', url);
   const arr = (res && res[0]) || [];
   const pts = arr.map(p => ({
-    t: new Date(p.last_changed || p.last_updated).getTime(),
+    t: Date.parse(p.last_changed || p.last_updated) || 0,
     v: parseFloat(attr ? (p.attributes && p.attributes[attr]) : p.state)
   })).filter(p => Number.isFinite(p.v)).sort((a, b) => a.t - b.t);
   if (!pts.length) return null;
@@ -451,10 +452,10 @@ async function loadMetricCompare(m) {
   const yEntVal = period === 'fullDay' && m.yesterdayEntity ? num(m.yesterdayEntity) : null;
 
   const startFetch = period === 'rolling' ? new Date(now.getTime() - 25 * 3600e3) : yStart;
-  const url = `history/period/${startFetch.toISOString()}?filter_entity_id=${ent}&end_time=${encodeURIComponent(now.toISOString())}&minimal_response&no_attributes`;
+  const url = `history/period/${startFetch.toISOString()}?filter_entity_id=${encodeURIComponent(ent)}&end_time=${encodeURIComponent(now.toISOString())}&minimal_response&no_attributes`;
   const res = await h.callApi('GET', url);
   const pts = ((res && res[0]) || [])
-    .map(p => ({ t: new Date(p.last_changed || p.last_updated).getTime(), v: parseFloat(p.state) }))
+    .map(p => ({ t: Date.parse(p.last_changed || p.last_updated) || 0, v: parseFloat(p.state) }))
     .filter(p => Number.isFinite(p.v))
     .sort((a, b) => a.t - b.t);
   if (!pts.length) return null;
@@ -493,10 +494,10 @@ const autarkyDayVals = {};
 
 async function _autKwhToday(h, ent, start, now) {
   if (!ent) return null;
-  const url = `history/period/${start.toISOString()}?filter_entity_id=${ent}&end_time=${encodeURIComponent(now.toISOString())}&minimal_response&no_attributes`;
+  const url = `history/period/${start.toISOString()}?filter_entity_id=${encodeURIComponent(ent)}&end_time=${encodeURIComponent(now.toISOString())}&minimal_response&no_attributes`;
   const res = await h.callApi('GET', url);
   const pts = ((res && res[0]) || [])
-    .map(p => ({ t: new Date(p.last_changed || p.last_updated).getTime(), v: parseFloat(p.state) }))
+    .map(p => ({ t: Date.parse(p.last_changed || p.last_updated) || 0, v: parseFloat(p.state) }))
     .filter(p => Number.isFinite(p.v))
     .sort((a, b) => a.t - b.t);
   if (!pts.length) return null;
@@ -519,78 +520,129 @@ async function loadAutarkyDay(m) {
   return clamp(((house - grid) / house) * 100, 0, 100);
 }
 
-async function refreshMetricCompare() {
-  for (const m of CONFIG.metrics || []) {
-        try { yesterdayMetricVals[m.id] = await loadMetricCompare(m); } catch (e) {}
-    if (m.showAutarky && !m.autarkyEntity && (m.autarkyMode || 'day') === 'day') {
-      try { autarkyDayVals[m.id] = await loadAutarkyDay(m); } catch (e) {}
+let _refreshingSeries = false;
+let _refreshingCompare = false;
+
+async function _runHistoryPool(tasks, limit = 4) {
+  let idx = 0;
+  const workers = Array.from({ length: Math.min(limit, tasks.length) }, async () => {
+    while (idx < tasks.length) {
+      const fn = tasks[idx++];
+      try { await fn(); } catch (e) {}
     }
+  });
+  await Promise.all(workers);
+}
+
+function _pruneSeriesCache(prefix, maxKeys = 15) {
+  const keys = Object.keys(series).filter(k => k.startsWith(prefix));
+  if (keys.length <= maxKeys) return;
+  for (let i = 0; i < keys.length - maxKeys; i++) delete series[keys[i]];
+}
+
+async function refreshMetricCompare() {
+  if (_refreshingCompare) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (typeof isScreensaverActive !== 'undefined' && isScreensaverActive) return;
+  _refreshingCompare = true;
+  try {
+    for (const m of CONFIG.metrics || []) {
+      try { yesterdayMetricVals[m.id] = await loadMetricCompare(m); } catch (e) {}
+      if (m.showAutarky && !m.autarkyEntity && (m.autarkyMode || 'day') === 'day') {
+        try { autarkyDayVals[m.id] = await loadAutarkyDay(m); } catch (e) {}
+      }
+    }
+    ui.seriesVer++; tick(true);
+  } finally {
+    _refreshingCompare = false;
   }
-  ui.seriesVer++; tick(true);
 }
 
 async function refreshSeries() {
-  const metricTasks = (CONFIG.metrics || []).map(async m => {
-    if (m.chart) {
-      try {
-        const [todaySer, yestSer] = await Promise.all([
-          loadSeries(m.chart, m.mode || 'avg'),
-          loadSeries(m.chart, m.mode || 'avg', 0, null, 1)
-        ]);
-        series[m.chart] = todaySer;
-        series[m.chart + '_yest'] = yestSer;
-      } catch (e) {}
-    }
-    if (m.subButtons) {
-      await Promise.all(m.subButtons.flatMap(btn => (btn.entities || []).filter(ent => ent.chart && ent.entity).map(async ent => {
-        try {
-          const [tSer, ySer] = await Promise.all([
-            loadSeries(ent.entity, 'avg'),
-            loadSeries(ent.entity, 'avg', 0, null, 1)
+  if (_refreshingSeries) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (typeof isScreensaverActive !== 'undefined' && isScreensaverActive) return;
+  _refreshingSeries = true;
+  try {
+    const tasks = [];
+    for (const m of CONFIG.metrics || []) {
+      if (m.chart) {
+        tasks.push(async () => {
+          const [todaySer, yestSer] = await Promise.all([
+            loadSeries(m.chart, m.mode || 'avg'),
+            loadSeries(m.chart, m.mode || 'avg', 0, null, 1)
           ]);
-          series['sub:' + ent.entity] = tSer;
-          series['sub:' + ent.entity + '_yest'] = ySer;
-        } catch (e) {}
-      })));
-    }
-    try { yesterdayMetricVals[m.id] = await loadMetricCompare(m); } catch (e) {}
+          series[m.chart] = todaySer;
+          series[m.chart + '_yest'] = yestSer;
+        });
+      }
+      tasks.push(async () => {
+        yesterdayMetricVals[m.id] = await loadMetricCompare(m);
         if (m.showAutarky && !m.autarkyEntity && (m.autarkyMode || 'day') === 'day') {
-      try { autarkyDayVals[m.id] = await loadAutarkyDay(m); } catch (e) {}
+          autarkyDayVals[m.id] = await loadAutarkyDay(m);
+        }
+      });
     }
-  });
 
-  const climateTasks = (CONFIG.climateRooms || []).flatMap(r => (r.charts || []).map(async c => {
-    const key = '24:' + c.entity + (c.attr ? ':' + c.attr : '');
-    try { series[key] = await loadSeries(c.entity, 'avg', 24, c.attr); } catch (e) {}
-  }));
+    if (typeof ui !== 'undefined' && ui.view === 'klima') {
+      for (const r of CONFIG.climateRooms || []) {
+        for (const c of r.charts || []) {
+          const key = '24:' + c.entity + (c.attr ? ':' + c.attr : '');
+          tasks.push(async () => { series[key] = await loadSeries(c.entity, 'avg', 24, c.attr); });
+        }
+      }
+    }
 
-  await Promise.all([...metricTasks, ...climateTasks]);
-  await refreshCustomPageSeries(false);
-  ui.seriesVer++;
-  if (sm.open && (sm.mode === 'chart' || sm.mode === 'metric')) renderChartModal();
-  tick(true);
+    await _runHistoryPool(tasks, 4);
+    await refreshCustomPageSeries(false);
+    ui.seriesVer++;
+    if (sm.open && sm.mode === 'chart') renderChartModal();
+    else if (sm.open && sm.mode === 'energy') openEnergyModal(sm.metricId, sm.energyBtn, true);
+    tick(true);
+  } finally {
+    _refreshingSeries = false;
+  }
 }
 
 async function refreshCustomPageSeries(redraw = true) {
-  const pageStatWidgets = (CONFIG.customPages || []).flatMap(p => p.widgets || []).filter(w => w && w.type === 'stat_group');
-  const dashStatWidgets = (CONFIG.dashboardLayout || []).filter(it => it && it.isCustomWidget && it.widget && it.widget.type === 'stat_group').map(it => it.widget);
-  const statWidgets = [...pageStatWidgets, ...dashStatWidgets];
-  const statItems = statWidgets.flatMap(w => w.items || []);
-  await Promise.all(statItems.map(async item => {
-    if (!item.entity) return;
+  const activeView = (typeof ui !== 'undefined' && ui.view) || 'dashboard';
+  let statWidgets = [];
+  if (activeView === 'dashboard') {
+    statWidgets = (CONFIG.dashboardLayout || []).filter(it => it && it.isCustomWidget && it.widget && it.widget.type === 'stat_group').map(it => it.widget);
+  } else if (activeView.startsWith('page:')) {
+    const pid = activeView.slice(5);
+    const pg = (CONFIG.customPages || []).find(p => p && p.id === pid);
+    if (pg) statWidgets = (pg.widgets || []).filter(w => w && w.type === 'stat_group');
+  }
+  const tasks = statWidgets.flatMap(w => w.items || []).filter(it => it && it.entity).map(item => async () => {
     const key = 'stats:' + item.entity + (item.attr ? ':' + item.attr : '');
-    try { series[key] = await loadSeries(item.entity, item.mode || 'avg', 24, item.attr); } catch (e) {}
-  }));
+    series[key] = await loadSeries(item.entity, item.mode || 'avg', 24, item.attr);
+  });
+  if (tasks.length) await _runHistoryPool(tasks, 4);
   if (redraw) { ui.seriesVer++; tick(true); }
 }
 
-/* ---------- Sparkline-Rendering mit Scrubber ---------- */
+/* ---------- Sparkline-Rendering mit Scrubber & Memoization ---------- */
 const sparkData = {};
+const _sparkCache = new Map();
+
+function _downsampleSeries(arr, maxPts = 96) {
+  if (!arr || arr.length <= maxPts) return arr;
+  const step = (arr.length - 1) / (maxPts - 1);
+  const out = new Array(maxPts);
+  for (let i = 0; i < maxPts; i++) out[i] = arr[Math.round(i * step)];
+  return out;
+}
 
 function spark(ser, id, opt = {}, ser2 = null) {
   const ok1 = ser && ser.filter(v => v != null).length >= 2;
   const ok2 = ser2 && ser2.filter(v => v != null).length >= 2;
   if (!ok1 && !ok2) return '<div class="mut sm" style="padding:20px 0;text-align:center">Keine Verlaufsdaten</div>';
+
+  const W = opt.W || 340, H = opt.H || 110, gid = 'sg' + safeId(id);
+  const cacheKey = `${gid}|${W}x${H}|${opt.fit ? 1 : 0}|${opt.range7 ? 1 : 0}|${opt.color || ''}|${opt.unit || ''}|${opt.dec ?? ''}`;
+  const cached = _sparkCache.get(cacheKey);
+  if (cached && cached.ser === ser && cached.ser2 === ser2) return cached.html;
 
   const getVals = s => {
     if (!s) return [];
@@ -598,7 +650,12 @@ function spark(ser, id, opt = {}, ser2 = null) {
     return s.map(v => { if (v != null) last = v; return last; });
   };
 
-  const vals1 = getVals(ser), vals2 = getVals(ser2), allVals = [...vals1, ...vals2];
+  let vals1 = getVals(ser), vals2 = getVals(ser2);
+  if (W <= 400) {
+    vals1 = _downsampleSeries(vals1, 96);
+    vals2 = _downsampleSeries(vals2, 96);
+  }
+  const allVals = [...vals1, ...vals2];
   const mn0 = Math.min(...allVals), mx0 = Math.max(...allVals);
   let lo, hi;
   if (opt.fit) {
@@ -606,11 +663,13 @@ function spark(ser, id, opt = {}, ser2 = null) {
     else { const p = ((mx0 - mn0) || 1) * 0.2; lo = mn0 - p; hi = mx0 + p; }
   } else { lo = Math.min(0, mn0); hi = mx0 === lo ? lo + 1 : mx0 * 1.1; }
 
-  const W = opt.W || 340, H = opt.H || 110, pr = 42, pt = 14, pb = 26;
-  const dec = opt.dec ?? ((opt.fit ? hi - lo : hi) > 20 ? 0 : 1), pw = W - pr, gid = 'sg' + safeId(id);
+  const pr = 42, pt = 14, pb = 26;
+  const dec = opt.dec ?? ((opt.fit ? hi - lo : hi) > 20 ? 0 : 1), pw = W - pr;
   const lineColor = opt.color || '#8f81ff', fillColor = opt.color || '#7c6cf0';
   const Y = v => pt + (H - pt - pb) * (1 - (v - lo) / (hi - lo || 1));
 
+  const sdKeys = Object.keys(sparkData);
+  if (sdKeys.length >= 40 && !sparkData[gid]) delete sparkData[sdKeys[0]];
   sparkData[gid] = {
     vals1, vals2, opt, pw, W, H, pt, pb, lo, hi, dec,
     unit: opt.unit || '',
@@ -635,17 +694,21 @@ function spark(ser, id, opt = {}, ser2 = null) {
     svgContent += `<path d="${area1}" fill="url(#${gid})"/><path d="${line1}" fill="none" stroke="${lineColor}" stroke-width="2.5" stroke-linejoin="round"/><circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="4" fill="#fff" stroke="${fillColor}" stroke-width="2"/>`;
   }
 
-  const timeLabels = opt.range7 ? vals1.map((_, i) => {
-    const dt = seriesPointDate(i, vals1.length, true);
-    const prevDt = i > 0 ? seriesPointDate(i - 1, vals1.length, true) : null;
-    if (prevDt && prevDt.getDate() === dt.getDate()) return '';
-    const x = i * pw / (vals1.length - 1 || 1);
-    const tx = Math.min(pw - 14, Math.max(14, x));
-    return `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${pt}" y2="${H - pb}" stroke="rgba(255,255,255,.06)"/><text x="${tx.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#8b8fa8" font-size="10">${esc(dt.toLocaleDateString('de-DE', { weekday: 'short' }))}</text>`;
-  }).join('') : vals1.map((_, i) => {
-    const dt = seriesPointDate(i, vals1.length, false);
-    const prevDt = i > 0 ? seriesPointDate(i - 1, vals1.length, false) : null;
-    const isHourMark = (!prevDt || prevDt.getHours() !== dt.getHours()) && (dt.getHours() % 4 === 0) && (dt.getMinutes() === 0 || dt.getMinutes() < 6);
+  const nowMs = Date.now();
+  const totalSpanMs = (opt.range7 ? 7 : 1) * 24 * 3600e3;
+  const ptStepMs = totalSpanMs / Math.max(1, vals1.length - 1);
+  let prevDt = null;
+  const timeLabels = vals1.map((_, i) => {
+    const dt = new Date(nowMs - (vals1.length - 1 - i) * ptStepMs);
+    const pDt = prevDt;
+    prevDt = dt;
+    if (opt.range7) {
+      if (pDt && pDt.getDate() === dt.getDate()) return '';
+      const x = i * pw / (vals1.length - 1 || 1);
+      const tx = Math.min(pw - 14, Math.max(14, x));
+      return `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${pt}" y2="${H - pb}" stroke="rgba(255,255,255,.06)"/><text x="${tx.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#8b8fa8" font-size="10">${esc(fmtDT(dt, getLocale(), { weekday: 'short' }))}</text>`;
+    }
+    const isHourMark = (!pDt || pDt.getHours() !== dt.getHours()) && (dt.getHours() % 4 === 0) && (dt.getMinutes() === 0 || dt.getMinutes() < 20);
     const isLast = i === vals1.length - 1;
     if (isHourMark || isLast) {
       const x = (i * pw / (vals1.length - 1 || 1)).toFixed(1);
@@ -668,24 +731,40 @@ function spark(ser, id, opt = {}, ser2 = null) {
     <rect class="scrub-overlay" data-spark-id="${gid}" data-act="chartScrubClick" x="0" y="0" width="${pw}" height="${H}" fill="transparent" style="cursor:crosshair;touch-action:pan-y"/>
   `;
 
-  return `<svg viewBox="0 0 ${W} ${H}" class="spark-svg" data-spark-id="${gid}" style="width:100%;height:auto;overflow:visible"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${fillColor}" stop-opacity=".45"/><stop offset="1" stop-color="${fillColor}" stop-opacity="0"/></linearGradient></defs>${svgContent}${timeLabels}${scrubberUI}</svg>`;
+  const html = `<svg viewBox="0 0 ${W} ${H}" class="spark-svg" data-spark-id="${gid}" style="width:100%;height:auto;overflow:visible"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${fillColor}" stop-opacity=".45"/><stop offset="1" stop-color="${fillColor}" stop-opacity="0"/></linearGradient></defs>${svgContent}${timeLabels}${scrubberUI}</svg>`;
+  if (_sparkCache.size >= 40) _sparkCache.delete(_sparkCache.keys().next().value);
+  _sparkCache.set(cacheKey, { ser, ser2, html });
+  return html;
 }
 
-/* ---------- Scrubber Interaktion (Mouse & Touch) ---------- */
-function updateChartScrubber(e, overlay) {
-  const el = overlay || e.target.closest('.scrub-overlay');
-  if (!el) return;
-  const gid = el.dataset.sparkId;
+/* ---------- Scrubber Interaktion (Mouse & Touch, rAF-throttled) ---------- */
+let activeScrubUi = null;
+let scrubHideTimer = 0;
+let scrubRaf = 0;
+let pendingScrubEv = null;
+let cachedScrubOverlay = null;
+let cachedScrubRect = null;
+
+function updateChartScrubber(clientX, overlay) {
+  if (!overlay) return;
+  const gid = overlay.dataset.sparkId;
   const meta = sparkData[gid];
   if (!meta || !meta.vals1 || !meta.vals1.length) return;
 
-  const svg = el.closest('svg');
+  const svg = overlay.closest('svg');
   if (!svg) return;
   const scrubGroup = svg.querySelector('.scrubber-ui');
   if (!scrubGroup) return;
 
-  const rect = el.getBoundingClientRect();
-  const relX = clamp(e.clientX - rect.left, 0, rect.width);
+  if (activeScrubUi && activeScrubUi !== scrubGroup) activeScrubUi.style.display = 'none';
+  activeScrubUi = scrubGroup;
+
+  if (cachedScrubOverlay !== overlay || !cachedScrubRect) {
+    cachedScrubOverlay = overlay;
+    cachedScrubRect = overlay.getBoundingClientRect();
+  }
+  const rect = cachedScrubRect;
+  const relX = clamp(clientX - rect.left, 0, rect.width);
   const frac = rect.width > 0 ? relX / rect.width : 0;
 
   const totalPts = meta.vals1.length;
@@ -696,55 +775,59 @@ function updateChartScrubber(e, overlay) {
   const X = idx * meta.pw / (totalPts - 1 || 1);
   const Y1 = meta.pt + (meta.H - meta.pt - meta.pb) * (1 - (val1 - meta.lo) / (meta.hi - meta.lo || 1));
 
-  const line = scrubGroup.querySelector('.scrub-line');
-  line.setAttribute('x1', X.toFixed(1));
-  line.setAttribute('x2', X.toFixed(1));
+  const refs = scrubGroup._refs || (scrubGroup._refs = {
+    line: scrubGroup.querySelector('.scrub-line'),
+    dot1: scrubGroup.querySelector('.scrub-dot1'),
+    dot2: scrubGroup.querySelector('.scrub-dot2'),
+    tip: scrubGroup.querySelector('.scrub-tip'),
+    tipTxt1: scrubGroup.querySelector('.scrub-tip-txt1'),
+    tipTxt2: scrubGroup.querySelector('.scrub-tip-txt2'),
+    tipBg: scrubGroup.querySelector('.scrub-tip-bg')
+  });
 
-  const dot1 = scrubGroup.querySelector('.scrub-dot1');
-  dot1.setAttribute('cx', X.toFixed(1));
-  dot1.setAttribute('cy', Y1.toFixed(1));
+  refs.line.setAttribute('x1', X.toFixed(1));
+  refs.line.setAttribute('x2', X.toFixed(1));
+  refs.dot1.setAttribute('cx', X.toFixed(1));
+  refs.dot1.setAttribute('cy', Y1.toFixed(1));
 
-  const dot2 = scrubGroup.querySelector('.scrub-dot2');
-  if (val2 != null && dot2) {
+  if (val2 != null && refs.dot2) {
     const Y2 = meta.pt + (meta.H - meta.pt - meta.pb) * (1 - (val2 - meta.lo) / (meta.hi - meta.lo || 1));
-    dot2.setAttribute('cx', X.toFixed(1));
-    dot2.setAttribute('cy', Y2.toFixed(1));
-    dot2.style.display = '';
-  } else if (dot2) {
-    dot2.style.display = 'none';
+    refs.dot2.setAttribute('cx', X.toFixed(1));
+    refs.dot2.setAttribute('cy', Y2.toFixed(1));
+    refs.dot2.style.display = '';
+  } else if (refs.dot2) {
+    refs.dot2.style.display = 'none';
   }
 
   const dt = seriesPointDate(idx, totalPts, meta.range7);
   const timeStr = meta.range7
-    ? `${dt.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' })}, ${pad(dt.getHours())}:${pad(dt.getMinutes())}`
+    ? `${fmtDT(dt, getLocale(), { weekday: 'short', day: '2-digit', month: '2-digit' })}, ${pad(dt.getHours())}:${pad(dt.getMinutes())}`
     : `${pad(dt.getHours())}:${pad(dt.getMinutes())} Uhr`;
 
   let valStr = `${fmt(val1, meta.dec)} ${meta.unit}`.trim();
-  if (val2 != null) {
-    valStr += ` (Gestern: ${fmt(val2, meta.dec)})`;
-  }
+  if (val2 != null) valStr += ` (Gestern: ${fmt(val2, meta.dec)})`;
 
-  const tip = scrubGroup.querySelector('.scrub-tip');
-  const tipTxt1 = tip.querySelector('.scrub-tip-txt1');
-  const tipTxt2 = tip.querySelector('.scrub-tip-txt2');
-  const tipBg = tip.querySelector('.scrub-tip-bg');
-
-  tipTxt1.textContent = valStr;
-  tipTxt2.textContent = timeStr;
+  refs.tipTxt1.textContent = valStr;
+  refs.tipTxt2.textContent = timeStr;
 
   const textWidth = Math.max(90, Math.max(valStr.length * 7.2, timeStr.length * 6.5) + 18);
-  tipBg.setAttribute('width', textWidth);
-  tipBg.setAttribute('x', -textWidth / 2);
+  refs.tipBg.setAttribute('width', textWidth);
+  refs.tipBg.setAttribute('x', -textWidth / 2);
 
   const tipX = clamp(X, textWidth / 2 + 4, meta.pw - textWidth / 2 - 4);
   const tipY = (Y1 > 40) ? (Y1 - 8) : (Y1 + 38);
-  tip.setAttribute('transform', `translate(${tipX.toFixed(1)}, ${tipY.toFixed(1)})`);
+  refs.tip.setAttribute('transform', `translate(${tipX.toFixed(1)}, ${tipY.toFixed(1)})`);
 
   scrubGroup.style.display = '';
 }
 
 function hideAllChartScrubbers() {
-  document.querySelectorAll('.scrubber-ui').forEach(el => { el.style.display = 'none'; });
+  if (activeScrubUi) {
+    activeScrubUi.style.display = 'none';
+    activeScrubUi = null;
+  }
+  cachedScrubOverlay = null;
+  cachedScrubRect = null;
 }
 
 let scrubActive = false;
@@ -753,33 +836,48 @@ let scrubStartY = 0;
 let scrubMoved = false;
 
 document.addEventListener('pointerdown', ev => {
-  const overlay = ev.target.closest('.scrub-overlay');
+  const overlay = ev.target && ev.target.closest ? ev.target.closest('.scrub-overlay') : null;
   if (!overlay) return;
+  clearTimeout(scrubHideTimer);
   scrubActive = true;
   scrubMoved = false;
   scrubStartX = ev.clientX;
   scrubStartY = ev.clientY;
-  updateChartScrubber(ev, overlay);
+  cachedScrubOverlay = overlay;
+  cachedScrubRect = overlay.getBoundingClientRect();
+  updateChartScrubber(ev.clientX, overlay);
 });
 
 document.addEventListener('pointermove', ev => {
-  const overlay = ev.target.closest('.scrub-overlay');
+  const overlay = ev.target && ev.target.closest ? ev.target.closest('.scrub-overlay') : null;
   if (overlay) {
+    clearTimeout(scrubHideTimer);
     if (scrubActive && Math.hypot(ev.clientX - scrubStartX, ev.clientY - scrubStartY) > 10) {
       scrubMoved = true;
     }
-    updateChartScrubber(ev, overlay);
-  } else if (!scrubActive) {
+    pendingScrubEv = { x: ev.clientX, overlay };
+    if (!scrubRaf) {
+      scrubRaf = requestAnimationFrame(() => {
+        scrubRaf = 0;
+        if (pendingScrubEv) {
+          updateChartScrubber(pendingScrubEv.x, pendingScrubEv.overlay);
+          pendingScrubEv = null;
+        }
+      });
+    }
+  } else if (!scrubActive && activeScrubUi) {
     hideAllChartScrubbers();
   }
-});
+}, { passive: true });
 
 function endScrub(ev) {
   if (!scrubActive) return;
   scrubActive = false;
+  pendingScrubEv = null;
   setTimeout(() => { scrubMoved = false; }, 200);
+  clearTimeout(scrubHideTimer);
   if (ev.pointerType === 'touch') {
-    setTimeout(hideAllChartScrubbers, 2500);
+    scrubHideTimer = setTimeout(hideAllChartScrubbers, 2500);
   } else {
     hideAllChartScrubbers();
   }
@@ -829,6 +927,26 @@ function openEnergyModal(metricId, btnId, isUpdate = false) {
   if (!btn) return;
   sm.mode = 'energy'; sm.metricId = metric.id; sm.energyBtn = btnId; sm.open = true;
 
+  // Lazy-load sub-button 24h series when modal is opened
+  if (!isUpdate) {
+    const missing = (btn.entities || []).filter(ent => ent.chart && ent.entity && series['sub:' + ent.entity] === undefined);
+    if (missing.length) {
+      missing.forEach(ent => { series['sub:' + ent.entity] = null; });
+      _runHistoryPool(missing.map(ent => async () => {
+        const [tSer, ySer] = await Promise.all([
+          loadSeries(ent.entity, 'avg'),
+          loadSeries(ent.entity, 'avg', 0, null, 1)
+        ]);
+        series['sub:' + ent.entity] = tSer;
+        series['sub:' + ent.entity + '_yest'] = ySer;
+      }), 4).then(() => {
+        if (sm.open && sm.mode === 'energy' && sm.metricId === metric.id && sm.energyBtn === btnId) {
+          openEnergyModal(metric.id, btnId, true);
+        }
+      });
+    }
+  }
+
   const nowHour = new Date().getHours();
   const rows = (btn.entities || []).map(ent => {
     const s = S(ent.entity);
@@ -844,10 +962,10 @@ function openEnergyModal(metricId, btnId, isUpdate = false) {
       if (valid.length) {
         const maxObj = valid.reduce((max, cur) => cur.val > max.val ? cur : max, valid[0]);
         const minObj = valid.reduce((min, cur) => cur.val < min.val ? cur : min, valid[0]);
-        const maxH = (nowHour - ser.length + 1 + maxObj.idx + 24) % 24;
-        const minH = (nowHour - ser.length + 1 + minObj.idx + 24) % 24;
-        maxInfo = `${fmt(maxObj.val, 1)} ${ent.unit || ''} (um ${pad(maxH)}:00 Uhr)`;
-        minInfo = `${fmt(minObj.val, 1)} ${ent.unit || ''} (um ${pad(minH)}:00 Uhr)`;
+        const maxD = seriesPointDate(maxObj.idx, ser.length, false);
+        const minD = seriesPointDate(minObj.idx, ser.length, false);
+        maxInfo = `${fmt(maxObj.val, 1)} ${ent.unit || ''} (${pad(maxD.getHours())}:${pad(maxD.getMinutes())}${t('cal.clock_suffix')})`;
+        minInfo = `${fmt(minObj.val, 1)} ${ent.unit || ''} (${pad(minD.getHours())}:${pad(minD.getMinutes())}${t('cal.clock_suffix')})`;
       }
     }
 
@@ -945,8 +1063,8 @@ function renderChartModal() {
     const lo = pts.reduce((a, b) => (b.v < a.v ? b : a));
     const avg = pts.reduce((sum, p) => sum + p.v, 0) / pts.length;
     const when = p => {
-      const d = seriesPointDate(p.i, ser.length);
-      return is7 ? `${d.toLocaleDateString(getLocale(), { weekday: 'short' })}, ${pad(d.getHours())}:00${t('cal.clock_suffix')}` : `${pad(d.getHours())}:00${t('cal.clock_suffix')}`;
+      const d = seriesPointDate(p.i, ser.length, is7);
+      return is7 ? `${fmtDT(d, getLocale(), { weekday: 'short' })}, ${pad(d.getHours())}:00${t('cal.clock_suffix')}` : `${pad(d.getHours())}:00${t('cal.clock_suffix')}`;
     };
     stats = `<div class="mc-stats">
       <span>📈 ${t('chart.max')}: <strong>${fmt(hi.v, 1)} ${esc(ctx.cUnit)}</strong> (${esc(when(hi))})</span>
@@ -997,6 +1115,12 @@ function openChartModal(el) {
 
 function closeSM() {
   sm.open = false;
+  if (typeof sportsHubState !== 'undefined' && sportsHubState.modal) {
+    sportsHubState.modal.summary = null;
+    sportsHubState.modal.parsed = null;
+  }
+  _pruneSeriesCache('dev24:', 10);
+  _pruneSeriesCache('7d:', 10);
   document.getElementById('smsheet').classList.remove('wfc-wide');
   document.getElementById('sm').classList.remove('show');
 }
@@ -1247,7 +1371,7 @@ function renderDeviceDetailModal() {
     `;
   } else {
     // Switch, fan, input_boolean, sensor, binary_sensor, etc.
-    const canToggle = ['switch', 'input_boolean', 'fan', 'automation', 'script', 'scene', 'lock', 'vacuum', 'LawnMower'].includes(dom);
+    const canToggle = ['switch', 'input_boolean', 'fan', 'automation', 'script', 'scene', 'lock', 'vacuum', 'lawn_mower'].includes(dom);
     const unit = a.unit_of_measurement || '';
     const ser = series['dev24:' + ent];
     const hasChart = Array.isArray(ser) && ser.some(v => v != null);

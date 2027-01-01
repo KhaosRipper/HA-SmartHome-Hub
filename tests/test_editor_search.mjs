@@ -203,12 +203,16 @@ const initPySrc = fs.readFileSync('custom_components/smarthome_hub/__init__.py',
 const gitignoreSrc = fs.readFileSync('.gitignore', 'utf8');
 
 // Version consistency across manifest.json, __init__.py, core.js, and index.html
-assert.equal(manifestObj.version, '3.7.10', 'manifest.json version must be 3.7.10');
-assert.match(initPySrc, /VERSION\s*=\s*"3\.7\.10"/, '__init__.py VERSION must be 3.7.10');
-assert.match(coreSrc, /const VERSION\s*=\s*'3\.7\.10'/, 'core.js VERSION must be 3.7.10');
-assert.doesNotMatch(indexSrc, /\?v=(3\.[3456]\.|3\.7\.[0-9](?!\d))/, 'index.html must not contain old version query params');
-const vMatches = indexSrc.match(/\?v=3\.7\.10/g) || [];
-assert.equal(vMatches.length, 12, 'All 12 assets in index.html must use ?v=3.7.10');
+assert.equal(manifestObj.version, '3.8.0', 'manifest.json version must be 3.8.0');
+assert.match(initPySrc, /VERSION\s*=\s*"3\.8\.0"/, '__init__.py VERSION must be 3.8.0');
+assert.match(coreSrc, /const VERSION\s*=\s*'3\.8\.0'/, 'core.js VERSION must be 3.8.0');
+assert.doesNotMatch(indexSrc, /\?v=(3\.[34567]\.)/, 'index.html must not contain old version query params');
+const vMatches = indexSrc.match(/\?v=3\.8\.0/g) || [];
+assert.equal(vMatches.length, 11, 'All 11 eager assets in index.html must use ?v=3.8.0');
+assert.doesNotMatch(indexSrc, /src="editor\.js/, 'editor.js must be lazy-loaded, not eager in index.html');
+assert.match(appSrc, /function ensureEditorLoaded\(/, 'app.js must provide ensureEditorLoaded()');
+assert.match(cssSrc, /html\.perf-mode\s+\.card/, 'style.css must define html.perf-mode rules');
+assert.match(cssSrc, /@media\s*\(prefers-reduced-motion:\s*reduce\)/, 'style.css must honor prefers-reduced-motion');
 
 // Container-query & overflow invariants for side-by-side Calendar (Apple) and Rolläden cards
 assert.match(cssSrc, /\.cal-card\s*\{[^}]*container-type:\s*inline-size;[^}]*overflow:\s*hidden/s, '.cal-card must establish inline-size container and clip overflow');
@@ -555,4 +559,51 @@ assert.deepEqual(vpPanel, { top: 0, right: 0, bottom: 0, left: 0, width: 1920, h
 const vpFallback = { ...calSandbox.calcVisibleViewportRect(1280, 720, null, 0, 0, []) };
 assert.deepEqual(vpFallback, { top: 0, right: 0, bottom: 0, left: 0, width: 1280, height: 720 }, 'Null frameRect must fall back to full iframe dimensions');
 
-console.log('test_editor_search, v3.4.0, v3.5.0 & i18n self-tests: ALL PASSED');
+// 8. v3.8.0 Self-Test: Performance Mode, timo_preset.json, EMPTY_CONFIG, getBadgeValue & energyPricesCard
+const timoPresetObj = JSON.parse(fs.readFileSync('custom_components/smarthome_hub/panel/timo_preset.json', 'utf8'));
+assert.ok(Array.isArray(timoPresetObj.rooms) && timoPresetObj.rooms.length > 0, 'timo_preset.json must contain rooms');
+assert.equal(calSandbox.ensureConfigDefaults({}).theme.performanceMode, false, 'theme.performanceMode must default to false');
+vm.runInContext('this.EMPTY_CONFIG = EMPTY_CONFIG; this.getEffectivePerformanceMode = getEffectivePerformanceMode; this.saveDeviceProfile = saveDeviceProfile; this.applyTheme = applyTheme; this.getBadgeValue = getBadgeValue;', calSandbox);
+assert.deepEqual([...calSandbox.EMPTY_CONFIG.headerBadgeItems], [], 'EMPTY_CONFIG.headerBadgeItems must be empty for fresh installs');
+
+const perfStore = {};
+const origLocalStorage = calSandbox.localStorage;
+vm.runInContext('this._testDocClasses = new Set(); document.documentElement.classList = { toggle: (c, f) => (f ? this._testDocClasses.add(c) : this._testDocClasses.delete(c)), contains: c => this._testDocClasses.has(c) };', calSandbox);
+origLocalStorage.getItem = k => perfStore[k] || null;
+origLocalStorage.setItem = (k, v) => { perfStore[k] = String(v); };
+
+calSandbox.CONFIG.theme.performanceMode = false;
+calSandbox.saveDeviceProfile({ performanceOverride: 'global' });
+assert.equal(calSandbox.getEffectivePerformanceMode(), false, 'global=false -> perf off');
+calSandbox.CONFIG.theme.performanceMode = true;
+calSandbox.applyTheme();
+assert.equal(calSandbox.getEffectivePerformanceMode(), true, 'global=true -> perf on');
+assert.equal(calSandbox._testDocClasses.has('perf-mode'), true, 'applyTheme must add html.perf-mode');
+calSandbox.saveDeviceProfile({ performanceOverride: 'off' });
+assert.equal(calSandbox.getEffectivePerformanceMode(), false, 'device override=off beats global=true');
+assert.equal(calSandbox._testDocClasses.has('perf-mode'), false, 'saveDeviceProfile must remove html.perf-mode');
+calSandbox.CONFIG.theme.performanceMode = false;
+calSandbox.saveDeviceProfile({ performanceOverride: 'on' });
+assert.equal(calSandbox.getEffectivePerformanceMode(), true, 'device override=on beats global=false');
+assert.equal(calSandbox._testDocClasses.has('perf-mode'), true, 'saveDeviceProfile must add html.perf-mode');
+calSandbox.saveDeviceProfile({ performanceOverride: 'global' });
+
+mockStates['sensor.zero_val'] = { state: '0', attributes: {} };
+mockStates['sensor.text_dur'] = { state: '3m 20s', attributes: {} };
+assert.equal(calSandbox.getBadgeValue('sensor.zero_val'), '0', 'getBadgeValue must format 0 cleanly');
+assert.equal(calSandbox.getBadgeValue('sensor.text_dur'), '3m 20s', 'getBadgeValue must not mangle text durations');
+
+const nowEp = new Date();
+const epYear = nowEp.getFullYear();
+const epMo = String(nowEp.getMonth() + 1).padStart(2, '0');
+const epDa = String(nowEp.getDate()).padStart(2, '0');
+const epPrices = Array.from({ length: 24 }, (_, h) => ({
+  starts_at: `${epYear}-${epMo}-${epDa}T${String(h).padStart(2, '0')}:00:00+05:30`,
+  total: 0.25
+}));
+calSandbox.CONFIG.energyPrices = { show: true, entity: 'sensor.ep_test', priceUnit: 'EUR', cheapThreshold: 20, expensiveThreshold: 32 };
+mockStates['sensor.ep_test'] = { state: '0.25', attributes: { today: epPrices, raw_today: epPrices } };
+const epHtml = calSandbox.energyPricesCard(null, true);
+assert.ok(epHtml.includes('class="ep-bar"'), 'energyPricesCard must render bars for non-UTC timezone offsets');
+
+console.log('test_editor_search, v3.4.0, v3.5.0, v3.8.0 & i18n self-tests: ALL PASSED');

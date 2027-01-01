@@ -116,15 +116,20 @@ function resolveCamEntity(streamName, explicitEntity = '', fallbackEntity = '') 
     .replace(/_(standardauflosung|sub|main|hd|stream|fluent|clear)$/i, '')
     .toLowerCase();
 
-  if (searchKey && Object.keys(states).length) {
-    const camIds = Object.keys(states).filter(k => k.startsWith('camera.') && states[k].state !== 'unavailable');
-    const exact = camIds.find(k => k.toLowerCase() === `camera.${searchKey}`);
-    if (exact) return exact;
-    const partial = camIds.find(k => {
+  if (searchKey) {
+    let partial = null;
+    const exactTarget = `camera.${searchKey}`;
+    for (const k in states) {
+      if (!k.startsWith('camera.')) continue;
+      const st = states[k];
+      if (!st || st.state === 'unavailable') continue;
       const idLow = k.toLowerCase();
-      const fnLow = String((states[k].attributes && states[k].attributes.friendly_name) || '').toLowerCase();
-      return idLow.includes(searchKey) || fnLow.includes(searchKey);
-    });
+      if (idLow === exactTarget) return k;
+      if (!partial) {
+        const fnLow = String((st.attributes && st.attributes.friendly_name) || '').toLowerCase();
+        if (idLow.includes(searchKey) || fnLow.includes(searchKey)) partial = k;
+      }
+    }
     if (partial) return partial;
   }
 
@@ -148,16 +153,24 @@ function camUrl(id, stream) {
 
 /* ---------- Verlustfreier HA-Kamera-Renderer (MJPEG Stream + Snapshot-Polling-Fallback) ---------- */
 function startSnapshotPolling(imgEl, entityId, intervalMs = 1800) {
+  let inFlight = false;
+  const effInterval = (typeof getEffectivePerformanceMode === 'function' && getEffectivePerformanceMode())
+    ? Math.max(intervalMs, 3000)
+    : intervalMs;
   const loadNext = () => {
-    if (!imgEl || !imgEl.isConnected) return;
+    if (inFlight || !imgEl || !imgEl.isConnected) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (typeof isScreensaverActive !== 'undefined' && isScreensaverActive) return;
     const u = camUrl(entityId, false);
     if (!u) return;
+    inFlight = true;
     const pre = new Image();
-    pre.onload = () => { if (imgEl.isConnected) imgEl.src = u; };
+    pre.onload = () => { inFlight = false; if (imgEl.isConnected) imgEl.src = u; };
+    pre.onerror = () => { inFlight = false; };
     pre.src = u;
   };
   loadNext();
-  return setInterval(loadNext, intervalMs);
+  return setInterval(loadNext, effInterval);
 }
 
 /* ---------- Persistente Hero-Kamera & Lightbox ---------- */
@@ -470,12 +483,20 @@ function clearCamWrapTimer(wrap) {
   }
 }
 
+function clearCamWrapMedia(wrap) {
+  clearCamWrapTimer(wrap);
+  const ifr = wrap.querySelector('iframe');
+  if (ifr) ifr.src = 'about:blank';
+  const img = wrap.querySelector('img');
+  if (img) { img.onerror = null; img.removeAttribute('src'); }
+}
+
 function teardownCamObserver() {
   if (camObserver) {
     camObserver.disconnect();
     camObserver = null;
   }
-  document.querySelectorAll('.cam-wrap').forEach(clearCamWrapTimer);
+  document.querySelectorAll('.cam-wrap').forEach(clearCamWrapMedia);
 }
 
 function initCamObserver() {
@@ -527,7 +548,7 @@ function initCamObserver() {
           if (badge) { badge.className = 'cam-badge standby'; badge.textContent = 'OFFLINE'; }
         }
       } else {
-        clearCamWrapTimer(wrap);
+        clearCamWrapMedia(wrap);
         wrap.innerHTML = `<div class="cam-placeholder">${ic('camera', 26)}<span>${t('cam.paused')}</span></div>`;
         if (badge) { badge.className = 'cam-badge standby'; badge.textContent = 'STANDBY'; }
       }

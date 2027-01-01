@@ -9,13 +9,18 @@
   const detachedRoots = new Map();
   const QUEUE_STORAGE_KEY = 'smarthome_hub_mh_queue_v1';
   let pendingFocusState = null;
+  let _queueCacheRaw = undefined;
+  let _queueCacheObj = null;
 
   function loadAllQueues() {
     try {
       if (typeof localStorage === 'undefined') return {};
       const raw = localStorage.getItem(QUEUE_STORAGE_KEY);
+      if (_queueCacheObj && raw === _queueCacheRaw) return _queueCacheObj;
       const parsed = raw ? JSON.parse(raw) : {};
-      return parsed && typeof parsed === 'object' ? parsed : {};
+      _queueCacheRaw = raw;
+      _queueCacheObj = parsed && typeof parsed === 'object' ? parsed : {};
+      return _queueCacheObj;
     } catch (_) {
       return {};
     }
@@ -33,7 +38,10 @@
       if (typeof localStorage === 'undefined') return;
       const all = loadAllQueues();
       all[entityId] = Array.isArray(list) ? list.slice(0, 100) : [];
-      localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(all));
+      const raw = JSON.stringify(all);
+      localStorage.setItem(QUEUE_STORAGE_KEY, raw);
+      _queueCacheRaw = raw;
+      _queueCacheObj = all;
     } catch (_) {}
   }
 
@@ -278,6 +286,8 @@
     const adapters = root.MediaHubAdapters;
     if (!adapters) return;
 
+    const bcKeys = Object.keys(inst.browseCache);
+    if (bcKeys.length >= 20 && !inst.browseCache[key]) delete inst.browseCache[bcKeys[0]];
     inst.browseCache[key] = { loading: true, loaded: false, items: [] };
     const hass = safeGetHass();
     let promise = null;
@@ -316,7 +326,7 @@
         const tag = typeLabels[item.type] || item.type || item.provider;
         return `<div class="mh-result-row">
           <button type="button" class="mh-result-item" data-mh-act="${playAct}" data-mh-idx="${idx}">
-            <div class="mh-result-thumb">${thumb ? `<img src="${safeEsc(thumb)}" alt="" onerror="this.style.display='none'">` : safeEsc(item.icon || '🎵')}</div>
+            <div class="mh-result-thumb">${thumb ? `<img src="${safeEsc(thumb)}" loading="lazy" decoding="async" alt="" onerror="this.style.display='none'">` : safeEsc(item.icon || '🎵')}</div>
             <div class="mh-result-meta">
               <div class="mh-result-title">${safeEsc(item.title)}</div>
               <div class="mh-result-sub">${safeEsc(item.subtitle || item.provider)}</div>
@@ -450,7 +460,7 @@
           return `<div class="mh-q-row" data-mh-q-idx="${idx}">
             <span class="mh-q-num">${idx + 1}</span>
             <button type="button" class="mh-q-main" data-mh-act="queuePlay" data-mh-idx="${idx}">
-              <div class="mh-q-thumb">${thumb ? `<img src="${safeEsc(thumb)}" alt="" onerror="this.style.display='none'">` : safeEsc(item.icon || '🎵')}</div>
+              <div class="mh-q-thumb">${thumb ? `<img src="${safeEsc(thumb)}" alt="" onerror="this.style.display='none'" loading="lazy" decoding="async">` : safeEsc(item.icon || '🎵')}</div>
               <div class="mh-q-meta">
                 <div class="mh-q-title">${safeEsc(item.title)}</div>
                 <div class="mh-q-sub">${safeEsc(item.subtitle || item.provider)}</div>
@@ -683,7 +693,7 @@
     if (coverEl) {
       if (coverEl.dataset.pic !== pic) {
         coverEl.dataset.pic = pic;
-        coverEl.innerHTML = pic ? `<img src="${safeEsc(pic)}" alt="">` : safeIc('music', 24);
+        coverEl.innerHTML = pic ? `<img src="${safeEsc(pic)}" alt="" loading="lazy" decoding="async">` : safeIc('music', 24);
       }
     }
     if (bgEl && bgEl.dataset.pic !== pic) {
@@ -705,7 +715,7 @@
         const fillEl = inst.el.querySelector('[data-mh-role="np-prog-fill"]');
         const posEl = inst.el.querySelector('[data-mh-role="np-pos"]');
         const durEl = inst.el.querySelector('[data-mh-role="np-dur"]');
-        if (fillEl && fillEl.style) fillEl.style.width = `${Math.min(100, (posSec / durSec) * 100).toFixed(1)}%`;
+        if (fillEl && fillEl.style) fillEl.style.transform = `scaleX(${Math.min(1, posSec / durSec).toFixed(4)})`;
         if (posEl) posEl.textContent = fmtMediaSec(posSec);
         if (durEl) durEl.textContent = fmtMediaSec(durSec);
       } else {
@@ -840,8 +850,15 @@
     if (qSlot) {
       if (!inst.queueOpen) {
         if (qSlot.innerHTML !== '') qSlot.innerHTML = '';
+        qSlot._lastQSig = '';
       } else {
-        qSlot.innerHTML = buildQueuePanelHtml(inst, mhCfg);
+        const st = safeState(inst.selectedPlayer);
+        const attrs = (st && st.attributes) || {};
+        const qSig = `${inst.selectedPlayer}|${attrs.media_title || ''}|${attrs.media_artist || ''}|${inst.remoteQueueLoading ? 1 : 0}|${JSON.stringify(localQ)}|${(inst.remoteQueue || []).length}`;
+        if (qSlot._lastQSig !== qSig) {
+          qSlot._lastQSig = qSig;
+          qSlot.innerHTML = buildQueuePanelHtml(inst, mhCfg);
+        }
       }
     }
   }
@@ -1283,8 +1300,11 @@
         if (valEl) valEl.textContent = `${pct}%`;
         clearTimeout(inst.volTimer);
         inst.volTimer = setTimeout(async () => {
-          await root.MediaHubAdapters.setVolume(safeGetHass(), ent, pct / 100);
-          inst.draggingVolEntity = null;
+          try {
+            await root.MediaHubAdapters.setVolume(safeGetHass(), ent, pct / 100);
+          } finally {
+            inst.draggingVolEntity = null;
+          }
         }, 140);
       }
     });
@@ -1406,16 +1426,27 @@
 
   function updateAll() {
     if (typeof document === 'undefined') return;
+    if (document.hidden || (typeof isScreensaverActive !== 'undefined' && isScreensaverActive)) return;
     const mhCfg = getMhConfig();
+    let needsMount = false;
     document.querySelectorAll('[data-mh-mount]').forEach(slot => {
       const key = slot.dataset.mhMount;
       const inst = instances.get(key);
       if (inst && inst.el && slot.contains(inst.el)) {
         updateInstanceDynamicState(inst, mhCfg);
       } else {
-        mountAll();
+        needsMount = true;
       }
     });
+    if (needsMount) mountAll();
+    if (instances.size > 8) {
+      const activeKeys = new Set();
+      document.querySelectorAll('[data-mh-mount]').forEach(s => activeKeys.add(s.dataset.mhMount));
+      for (const k of instances.keys()) {
+        if (instances.size <= 8) break;
+        if (!activeKeys.has(k)) instances.delete(k);
+      }
+    }
   }
 
   function renderHtml(customTitle = null, forceShow = false, widgetKey = 'dash_media_hub') {

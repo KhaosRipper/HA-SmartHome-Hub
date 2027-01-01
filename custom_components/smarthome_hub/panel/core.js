@@ -3,7 +3,7 @@
    Icons, Helfer, State, HA-Bridge, Theme, Kiosk, PIN & Konfigurations-Speicher
    ========================================================================== */
 
-const VERSION = '3.7.10';
+const VERSION = '3.8.0';
 
 /* ---------- Mehrsprachigkeit (i18n: Deutsch & Englisch) ---------- */
 const I18N = {
@@ -381,6 +381,11 @@ const I18N = {
     'cfg.lang_de': '🇩🇪 Deutsch',
     'cfg.lang_en': '🇬🇧 English',
     'cfg.lang_global': 'Globale Einstellung übernehmen',
+    'cfg.perf_mode': '⚡ Performance-Modus (Alte Hardware / Tablets / Raspberry Pi)',
+    'cfg.perf_mode_hint': 'Deaktiviert Blur-Effekte, Schatten und Animationen für flüssige Darstellung auf schwacher Hardware.',
+    'cfg.perf_override': 'Performance-Modus auf diesem Gerät',
+    'cfg.perf_on': '⚡ Auf diesem Gerät IMMER Performance-Modus (Ohne Blur/Animationen)',
+    'cfg.perf_off': '✨ Auf diesem Gerät IMMER volle Optik (Mit Blur/Animationen)',
     'chart.current': 'Aktuell',
     'chart.min': 'Minimum',
     'chart.max': 'Maximum',
@@ -964,6 +969,11 @@ const I18N = {
     'cfg.lang_de': '🇩🇪 Deutsch',
     'cfg.lang_en': '🇬🇧 English',
     'cfg.lang_global': 'Use global setting',
+    'cfg.perf_mode': '⚡ Performance Mode (Old Hardware / Tablets / Raspberry Pi)',
+    'cfg.perf_mode_hint': 'Disables blur effects, heavy shadows, and animations for smooth rendering on older hardware.',
+    'cfg.perf_override': 'Performance Mode on this device',
+    'cfg.perf_on': '⚡ ALWAYS Performance Mode on this device (No blur/animations)',
+    'cfg.perf_off': '✨ ALWAYS full visuals on this device (With blur/animations)',
     'chart.current': 'Current',
     'chart.min': 'Minimum',
     'chart.max': 'Maximum',
@@ -1918,6 +1928,7 @@ function ensureConfigDefaults(cfg) {
   if (cfg.theme.nameColor === undefined) cfg.theme.nameColor = '';
   if (cfg.theme.activityColor === undefined) cfg.theme.activityColor = '';
   if (cfg.theme.dateTimeColor === undefined) cfg.theme.dateTimeColor = '';
+  if (cfg.theme.performanceMode === undefined) cfg.theme.performanceMode = false;
 
   if (!cfg.dateTimeSize) cfg.dateTimeSize = 13;
   if (!cfg.dashboardCols) cfg.dashboardCols = '2-asym';
@@ -2279,11 +2290,32 @@ function ensureConfigDefaults(cfg) {
   return cfg;
 }
 
+let _haElCache = null;
 function getHass() {
-  try { const ha = window.parent.document.querySelector('home-assistant'); if (ha && ha.hass) return ha.hass; } catch (e) {}
+  try {
+    if (_haElCache && _haElCache.isConnected === true && _haElCache.hass) return _haElCache.hass;
+    const ha = window.parent.document.querySelector('home-assistant');
+    if (ha && ha.isConnected === true) _haElCache = ha;
+    if (ha && ha.hass) return ha.hass;
+  } catch (e) {}
   return null;
 }
 let DEMO = !getHass();
+
+const _dtfCache = new Map();
+function fmtDT(date, locale, opts) {
+  if (typeof Intl === 'undefined' || !Intl.DateTimeFormat) {
+    return date.toLocaleString(locale || getLocale(), opts);
+  }
+  const key = (locale || '') + '|' + (opts ? JSON.stringify(opts) : '');
+  let f = _dtfCache.get(key);
+  if (!f) {
+    if (_dtfCache.size >= 64) _dtfCache.delete(_dtfCache.keys().next().value);
+    f = new Intl.DateTimeFormat(locale || getLocale(), opts);
+    _dtfCache.set(key, f);
+  }
+  return f.format(date);
+}
 
 /* ---------- Theme, Kiosk-Modus & HA-Seitenleiste Live-Update ---------- */
 function applyTheme() {
@@ -2313,6 +2345,9 @@ function applyTheme() {
   r.setProperty('--gap', gapVal);
   r.setProperty('--grid-gap', gapVal);
   r.setProperty('--card-pad', dens === 'compact' ? '14px' : isRelaxed ? '22px' : '18px');
+  if (document.documentElement.classList && typeof getEffectivePerformanceMode === 'function') {
+    document.documentElement.classList.toggle('perf-mode', getEffectivePerformanceMode());
+  }
 }
 
 function syncHASidebarDOM(title, icon) {
@@ -2425,32 +2460,57 @@ async function handlePinKey(k) {
 
 /* ---------- Lokales Endgeräte-Profil (Tablet / Büro / PC) ---------- */
 const DEVICE_PROFILE_KEY = 'smarthome_hub_device_profile';
+let _deviceProfileRaw = undefined;
+let _deviceProfileCache = null;
+
+function _defaultDeviceProfile() {
+  return { deviceName: '', startView: '', startRoom: '', returnToStartMins: 0, kioskOverride: 'global', screensaverOverride: 'global', performanceOverride: 'global', language: 'global' };
+}
 
 function getDeviceProfile() {
   try {
     const raw = localStorage.getItem(DEVICE_PROFILE_KEY);
+    if (_deviceProfileCache && raw === _deviceProfileRaw) return _deviceProfileCache;
     const parsed = raw ? JSON.parse(raw) : {};
-    return {
+    _deviceProfileRaw = raw;
+    _deviceProfileCache = {
       deviceName: parsed.deviceName || '',
       startView: parsed.startView || '',
       startRoom: parsed.startRoom || '',
       returnToStartMins: parsed.returnToStartMins != null ? Number(parsed.returnToStartMins) : 0,
       kioskOverride: parsed.kioskOverride || 'global',
       screensaverOverride: parsed.screensaverOverride || 'global',
+      performanceOverride: parsed.performanceOverride || 'global',
       language: parsed.language || 'global'
     };
+    return _deviceProfileCache;
   } catch (e) {
-    return { deviceName: '', startView: '', startRoom: '', returnToStartMins: 0, kioskOverride: 'global', screensaverOverride: 'global', language: 'global' };
+    return _defaultDeviceProfile();
   }
 }
 
 function saveDeviceProfile(prof) {
-  const clean = Object.assign(getDeviceProfile(), prof || {});
+  const clean = Object.assign({}, getDeviceProfile(), prof || {});
   try {
-    localStorage.setItem(DEVICE_PROFILE_KEY, JSON.stringify(clean));
-  } catch (e) {}
+    const raw = JSON.stringify(clean);
+    localStorage.setItem(DEVICE_PROFILE_KEY, raw);
+    _deviceProfileRaw = raw;
+    _deviceProfileCache = clean;
+  } catch (e) {
+    _deviceProfileCache = clean;
+  }
   applyKioskMode(getEffectiveKioskMode());
+  if (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList) {
+    document.documentElement.classList.toggle('perf-mode', getEffectivePerformanceMode());
+  }
   return clean;
+}
+
+function getEffectivePerformanceMode() {
+  const prof = getDeviceProfile();
+  if (prof.performanceOverride === 'on') return true;
+  if (prof.performanceOverride === 'off') return false;
+  return !!(CONFIG && CONFIG.theme && CONFIG.theme.performanceMode);
 }
 
 function getEffectiveKioskMode() {
@@ -2572,7 +2632,6 @@ async function loadConfigFromServer(isRemoteUpdate = false) {
       const local = localStorage.getItem('smarthome_hub_backup_cfg');
       if (local) CONFIG = ensureConfigDefaults(Object.assign(JSON.parse(JSON.stringify(EMPTY_CONFIG)), JSON.parse(local)));
     }
-    populateEntityDatalist();
     ensureHassLiveSync();
   }
   ensureConfigDefaults(CONFIG);
@@ -2661,6 +2720,8 @@ function ensureHassLiveSync() {
 }
 
 async function checkRemoteConfigUpdate() {
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (typeof isScreensaverActive !== 'undefined' && isScreensaverActive) return;
   const h = getHass();
   if (!h || typeof h.callWS !== 'function') return;
   if (DEMO) {
@@ -2721,6 +2782,11 @@ function populateEntityDatalist() {
     const fn = h.states[id].attributes && h.states[id].attributes.friendly_name;
     return `<option value="${esc(id)}">${esc(fn || id)}</option>`;
   }).join('');
+}
+
+function clearEntityDatalist() {
+  const dl = document.getElementById('ha-entities-list');
+  if (dl) dl.innerHTML = '';
 }
 
 /* ---------- Auto-Discovery ---------- */

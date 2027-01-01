@@ -490,9 +490,26 @@ function openCfgEditor(initialTab = null, initialSubTab = null) {
     cfgOpenBoxes.clear();
     cfgOpenBoxesInit = false;
     cfgSearchPreOpen = null;
+    if (typeof populateEntityDatalist === 'function') populateEntityDatalist();
     renderCfgModal(false);
     document.getElementById('cfgmodal').classList.add('show');
   }, t('pin.config_title'));
+}
+
+let _cfgTabBuilders = null;
+let _cfgSearchTimer = null;
+
+function ensureAllCfgTabsRendered() {
+  if (!_cfgTabBuilders) return;
+  const sheet = document.getElementById('cfgsheet');
+  if (!sheet) return;
+  sheet.querySelectorAll('.cfg-tab-content[data-lazy="1"]').forEach(el => {
+    const id = el.dataset.tab;
+    if (_cfgTabBuilders[id]) {
+      el.innerHTML = _cfgTabBuilders[id]();
+      el.removeAttribute('data-lazy');
+    }
+  });
 }
 
 function renderCfgModal(preserveScroll = true) {
@@ -539,6 +556,7 @@ function renderCfgModal(preserveScroll = true) {
   const pp = cfgDraft.pinProtect || {};
   const w = cfgDraft.weather || {};
 
+  const _buildAllgemein = () => {
   // ---------- TAB 1: DESIGN & START-BANNER ----------
   const presetBtns = Object.entries(THEME_PRESETS || {}).map(([key, p]) => `
     <button type="button" class="theme-preset-btn ${th.preset === key ? 'on' : ''}" data-act="cfgThemePreset" data-preset="${esc(key)}">
@@ -598,6 +616,10 @@ function renderCfgModal(preserveScroll = true) {
         ['normal', 'Standard (ausgewogen)'],
         ['relaxed', 'Luftig (großzügige Abstände & Polster)']
       ].map(([v, l]) => `<option value="${v}" ${(th.density || 'normal') === v ? 'selected' : ''}>${l}</option>`).join(''), `data-cpath="theme.density"`)}
+    </div>
+    <div class="cfg-row" style="margin-top:10px;padding:10px 12px;background:rgba(255,255,255,.025);border-radius:10px;border:1px solid var(--line)">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600"><input type="checkbox" data-cbool="theme.performanceMode" ${th.performanceMode ? 'checked' : ''}> ${esc(t('cfg.perf_mode'))}</label>
+      <span class="cfg-desc">${esc(t('cfg.perf_mode_hint'))}</span>
     </div>`, true, '', 'allgemein_design') +
     box('🏠 Seitenleiste, Begrüßung & Uhrzeit', 'Grundlegende Texte, Begrüßung und Zeitanzeige im Start-Banner.', `
     <div class="cfg-row">
@@ -715,6 +737,11 @@ function renderCfgModal(preserveScroll = true) {
           ['on', tr('🌙 Auf diesem Gerät IMMER aktiv', '🌙 ALWAYS active on this device')],
           ['off', tr('🚫 Auf diesem Gerät DEAKTIVIERT (z.B. am PC)', '🚫 DISABLED on this device')]
         ].map(([v, l]) => `<option value="${v}" ${(dp.screensaverOverride || 'global') === v ? 'selected' : ''}>${l}</option>`).join(''), `data-devprof-k="screensaverOverride"`)}
+        ${sel(t('cfg.perf_override'), [
+          ['global', `🌐 ${t('cfg.lang_global')}`],
+          ['on', t('cfg.perf_on')],
+          ['off', t('cfg.perf_off')]
+        ].map(([v, l]) => `<option value="${v}" ${(dp.performanceOverride || 'global') === v ? 'selected' : ''}>${esc(l)}</option>`).join(''), `data-devprof-k="performanceOverride"`)}
         ${fld('Auto-Rückkehr zur Startansicht nach Inaktivität (Minuten, 0 = Aus)', `type="number" min="0" max="120" data-devprof-k="returnToStartMins" value="${dp.returnToStartMins || 0}"`)}
       </div>
       <div style="margin-top:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
@@ -753,6 +780,10 @@ function renderCfgModal(preserveScroll = true) {
       <span class="cfg-desc">Rückgängig: In HA unter Profil → Dashboard wieder auf „Auto“ stellen.</span>
     </div>`, false, '', 'allgemein_security');
 
+  return tAllgemein;
+  };
+
+  const _buildLayout = () => {
   // ---------- TAB 2: LAYOUT & PLATZIERUNG ----------
   const widgetTypeOptgroupsHtml = currentType => WIDGET_TYPE_GROUPS.map(grp =>
     `<optgroup label="${esc(grp.group)}">${grp.items.map(([v, l]) => `<option value="${esc(v)}" ${currentType === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</optgroup>`
@@ -935,6 +966,10 @@ function renderCfgModal(preserveScroll = true) {
     <span class="cfg-desc" style="margin-top:6px;display:block">Hinweis: Die Spalten und Zuordnungen für „Eigene Seiten“ findest du im Reiter „📅 Kalender &amp; Eigene Seiten“ oder direkt per Klick auf ✏️ im Quick-Edit-Modus.</span>
   `, true, '', 'layout_cam_klima');
 
+  return tLayout;
+  };
+
+  const _buildRaeume = () => {
   // ---------- TAB 3: RÄUME ----------
   let tRaeume = box('🖼️ Platzierung des Raum-Banners (Hero & Live-Kamera)', 'Bestimme, wo das große Raum-Banner mit den Raum-Tabs angezeigt wird.', `
     ${placementBarHtml('hero', null, 'Raum-Banner')}
@@ -988,6 +1023,10 @@ function renderCfgModal(preserveScroll = true) {
     </div>
     `, i === 0, `<div class="order-btns">${i > 0 ? `<button type="button" class="iconbtn" style="padding:4px 9px;font-size:11px" data-act="cfgGenRoomPage" data-room="${esc(r.name)}" title="Für diesen Raum mit 1 Klick eine eigene Menü-Unterseite mit allen Raum-Widgets generieren">✨ Unterseite</button>` : ''}<span class="cfg-badge-info">${(cfgDraft.devices || []).filter(d => d.room === r.name).length} Geräte</span><button class="btn-move" data-act="cfgMoveRoom" data-i="${i}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>▲</button><button class="btn-move" data-act="cfgMoveRoom" data-i="${i}" data-dir="1" ${i === (cfgDraft.rooms.length - 1) ? 'disabled' : ''}>▼</button><button class="btn-danger" data-act="cfgDelRoom" data-i="${i}">Löschen</button></div>`, `room_${i}`)).join('') + `<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn-pri" data-act="cfgAddRoom">+ Neuen Raum-Tab hinzufügen</button><button class="iconbtn" data-act="cfgGenRoomPage" data-room="__prompt__">✨ Neuen Raum direkt als Menü-Unterseite (z. B. Büro) generieren…</button></div>`;
 
+  return tRaeume;
+  };
+
+  const _buildGeraete = () => {
   // ---------- TAB 4: GERÄTE, LICHT & ROLLÄDEN ----------
   const dTabs = cfgDraft.deviceTabs || [];
   const validFixedDevTabs = ['favorites', 'system', 'lichter', 'appliances', 'covers'];
@@ -1138,6 +1177,10 @@ function renderCfgModal(preserveScroll = true) {
     `, true, placementStatusBadgeHtml(cardIdForTab, 'devices', `${tabIndices.length} Geräte`), `devtab_${activeTabObj.id}`);
   }
 
+  return tGeraete;
+  };
+
+  const _buildKlima = () => {
   // ---------- TAB 5: KLIMA, WETTER & LÜFTUNG ----------
   const vnt = cfgDraft.ventilation || {};
   let tKlima = box('☀️ Wetter-Kachel, 7-Tage-Vorhersage & Regenradar', 'Steuert die kombinierte Raumklima-/Wetter-Kachel, das 7-Tage-Vorhersage-Popup und die 60-Minuten-Regenvorschau.', `
@@ -1252,6 +1295,10 @@ function renderCfgModal(preserveScroll = true) {
     }).join('') +
     `<button class="btn-pri" data-act="cfgAddCRoom" style="align-self:flex-start">+ Klima-Raum hinzufügen</button>`;
 
+  return tKlima;
+  };
+
+  const _buildEnergie = () => {
   // ---------- TAB 6: ENERGIE, PV & WALLBOX ----------
   let tEnergie = box('⚡ Platzierung der Energie- & Verbrauchs-Metriken', 'Wo sollen deine Metrik-Kacheln (Strom, PV, Wasser, Gas) im Dashboard und auf Unterseiten erscheinen?', `
     ${placementBarHtml('metrics', 'metrics', 'Metriken')}
@@ -1367,6 +1414,10 @@ function renderCfgModal(preserveScroll = true) {
       <button class="iconbtn" data-act="cfgAddPF" style="margin-top:6px">+ Power-Flow Sensor hinzufügen</button>
     `, false, placementStatusBadgeHtml('power_flow', 'power_flow', `${(cfgDraft.powerFlow || []).length} Sensoren`), 'energie_cal_pf');
 
+  return tEnergie;
+  };
+
+  const _buildKameras = () => {
   // ---------- TAB 7: SICHERHEIT, KAMERAS & ALERTS ----------
   const secDoors = (cfgDraft.security && cfgDraft.security.doors) || [];
   let tKameras = box('🔒 Türschlösser, Fenster & Türen', 'Türschlösser inkl. Akku-Anzeige, Fensterkontakte und zusätzliche Türsensoren.', `
@@ -1510,6 +1561,10 @@ function renderCfgModal(preserveScroll = true) {
     <button class="iconbtn" data-act="cfgAddAlert" style="margin-top:6px">+ Warn-Regel hinzufügen</button>
   `, false, placementStatusBadgeHtml('alerts', 'alerts', `${(cfgDraft.alerts || []).length} Regeln`), 'sec_alerts');
 
+  return tKameras;
+  };
+
+  const _buildKalender = () => {
   // ---------- TAB 8: KALENDER & EIGENE SEITEN ----------
   const roomPageGenButtons = (cfgDraft.rooms || []).filter((rm, idx) => idx > 0 && rm && rm.name).map(rm => {
     const hasPage = (cfgDraft.customPages || []).some(p => p && ((p.label && p.label.toLowerCase() === rm.name.toLowerCase()) || p.id === 'room_' + safeId(rm.name).toLowerCase()));
@@ -1721,6 +1776,10 @@ function renderCfgModal(preserveScroll = true) {
   }).join('') +
   `<button class="btn-pri" data-act="cfgAddPage" style="align-self:flex-start">+ Neue eigene Unterseite anlegen (z.B. Büro, Technik, OG)</button>`;
 
+  return tKalender;
+  };
+
+  const _buildMedia = () => {
   // ---------- TAB MEDIA HUB / AUDIO ----------
   const mh = cfgDraft.mediaHub || DEFAULT_MEDIA_HUB_CONFIG();
   const mhProv = mh.providers || {};
@@ -1868,6 +1927,10 @@ function renderCfgModal(preserveScroll = true) {
       <label><input type="checkbox" data-cbool="mediaHub.ui.showCoverArt" ${mhUi.showCoverArt !== false ? 'checked' : ''}> ${esc(t('mh.cfg_show_cover'))}</label>
     </div>`, false, '', 'media_ui');
 
+  return tMedia;
+  };
+
+  const _buildBackup = () => {
   // ---------- TAB 9: SYSTEM & BACKUP ----------
   let tBackup = box('🚀 Schnellstart, Live-Sync & Automatische Erkennung', 'Lasse deine Home Assistant Räume, Lichter, Klimageräte, Rolläden und Kameras vollautomatisch erkennen oder erzwinge einen Tablet-Reload.', `
     <div style="display:flex;gap:10px;flex-wrap:wrap">
@@ -1884,20 +1947,27 @@ function renderCfgModal(preserveScroll = true) {
       <button class="iconbtn" data-act="cfgDownloadJson">Als .json speichern</button>
     </div>`, true, '', 'backup_json');
 
-  const tabData = {
-    'allgemein': tAllgemein,
-    'layout': tLayout,
-    'raeume': tRaeume,
-    'geraete': tGeraete,
-    'media': tMedia,
-    'klima': tKlima,
-    'energie': tEnergie,
-    'kameras': tKameras,
-    'kalender': tKalender,
-    'backup': tBackup
+  return tBackup;
   };
 
-  const body = tabs.map(([id]) => `<div class="cfg-tab-content" data-tab="${id}" style="display:${cfgTab === id ? 'flex' : 'none'};flex-direction:column;gap:16px">${tabData[id]}</div>`).join('');
+  _cfgTabBuilders = {
+    'allgemein': _buildAllgemein,
+    'layout': _buildLayout,
+    'raeume': _buildRaeume,
+    'geraete': _buildGeraete,
+    'media': _buildMedia,
+    'klima': _buildKlima,
+    'energie': _buildEnergie,
+    'kameras': _buildKameras,
+    'kalender': _buildKalender,
+    'backup': _buildBackup
+  };
+
+  const body = tabs.map(([id]) => {
+    const isActive = cfgTab === id;
+    const html = isActive ? _cfgTabBuilders[id]() : '';
+    return `<div class="cfg-tab-content" data-tab="${id}" ${isActive ? '' : 'data-lazy="1"'} style="display:${isActive ? 'flex' : 'none'};flex-direction:column;gap:16px">${html}</div>`;
+  }).join('');
 
   document.getElementById('cfgsheet').innerHTML = `
     <div class="cfg-hdr">
@@ -2000,6 +2070,7 @@ function applyCfgSearch(rawQuery) {
 
   const q = (rawQuery || '').toLowerCase().trim();
   if (q) {
+    ensureAllCfgTabsRendered();
     if (cfgSearchPreOpen === null) cfgSearchPreOpen = new Set(cfgOpenBoxes);
     sheet.classList.add('cfg-searching');
     let matchedBoxes = 0;
@@ -2062,16 +2133,18 @@ function setByPath(obj, path, val) {
 
 document.addEventListener('input', e => {
   const t = e.target;
+  if (!t) return;
+  const cfgModal = document.getElementById('cfgmodal');
+  if (cfgModal && typeof cfgModal.contains === 'function' && !cfgModal.contains(t)) return;
 
   if (t.id === 'cfgSearch') {
-    applyCfgSearch(t.value);
+    clearTimeout(_cfgSearchTimer);
+    const val = t.value;
+    if (!val.trim()) { applyCfgSearch(''); return; }
+    _cfgSearchTimer = setTimeout(() => applyCfgSearch(val), 180);
     return;
   }
 
-  if (t.dataset && t.dataset.kind === 'num') {
-    const lab = document.querySelector(`.sv[data-v="${t.dataset.ent}"]`);
-    if (lab) lab.textContent = `${fmt(parseFloat(t.value), 2)} ${t.dataset.unit || ''}`;
-  }
   if (!cfgDraft) return;
   if (t.dataset.cpath) {
     let val = t.value;
@@ -2472,48 +2545,69 @@ document.addEventListener('input', e => {
   }
 });
 
+async function _downscaleImageToDataUrl(file, maxWidth = 1280, quality = 0.82) {
+  if (!file || file.type === 'image/gif' || typeof createImageBitmap !== 'function' || typeof document === 'undefined') {
+    return await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(new Error('Datei konnte nicht gelesen werden'));
+      r.readAsDataURL(file);
+    });
+  }
+  const bmp = await createImageBitmap(file);
+  try {
+    const scale = bmp.width > maxWidth ? (maxWidth / bmp.width) : 1;
+    if (scale >= 1 && file.size < 400 * 1024) {
+      return await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => reject(new Error('Datei konnte nicht gelesen werden'));
+        r.readAsDataURL(file);
+      });
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bmp.width * scale));
+    canvas.height = Math.max(1, Math.round(bmp.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', quality);
+  } finally {
+    if (typeof bmp.close === 'function') bmp.close();
+  }
+}
+
 document.addEventListener('change', async e => {
   const t = e.target;
-  if (t.dataset && t.dataset.act === 'uploadRoomImg') {
-    const file = t.files && t.files[0];
-    const idx = +t.dataset.i;
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const b64 = reader.result;
-      const h = getHass();
-      if (h && typeof h.callWS === 'function') {
-        try {
-          const res = await h.callWS({ type: 'smarthome_hub/upload_image', filename: file.name, data: b64 });
-          cfgDraft.rooms[idx].image = res.url;
-          renderCfgModal(true);
-          toast('Bild hochgeladen: ' + String(res.url || '').split('?')[0]);
-        } catch (err) {
-          const errMsg = (err && (err.message || err.error?.message || String(err))) || 'Unbekannter Fehler';
-          toast('Upload fehlgeschlagen: ' + errMsg);
-        }
-      } else {
-        cfgDraft.rooms[idx].image = b64;
-        renderCfgModal(true);
-        toast('Bild als Base64 übernommen (Demo)');
-      }
-    };
-    reader.readAsDataURL(file);
+  if (!cfgDraft || !t || !t.dataset || t.dataset.act !== 'uploadRoomImg') return;
+  const file = t.files && t.files[0];
+  const idx = +t.dataset.i;
+  if (!file) return;
+  if (file.size > 15 * 1024 * 1024) {
+    toast('Datei zu groß (max. 15 MB)');
     return;
   }
-  const ent = t.dataset && t.dataset.ent; if (!ent) return;
-  if (t.dataset.kind === 'num') call(dom(ent), 'set_value', { entity_id: ent, value: parseFloat(t.value) });
-  else if (t.dataset.kind === 'sel') call(dom(ent), 'select_option', { entity_id: ent, option: t.value });
-  else if (t.dataset.kind === 'dt' && t.value) {
-    if (t.dataset.t === 'time') call('input_datetime', 'set_datetime', { entity_id: ent, time: t.value.length === 5 ? t.value + ':00' : t.value });
-    else if (t.dataset.t === 'date') call('input_datetime', 'set_datetime', { entity_id: ent, date: t.value });
-    else call('input_datetime', 'set_datetime', { entity_id: ent, datetime: t.value.replace('T', ' ') + (t.value.length === 16 ? ':00' : '') });
+  try {
+    const b64 = await _downscaleImageToDataUrl(file, 1280, 0.82);
+    const uploadName = file.type === 'image/gif' ? file.name : file.name.replace(/\.[^.]+$/, '.jpg');
+    const h = getHass();
+    if (h && typeof h.callWS === 'function') {
+      const res = await h.callWS({ type: 'smarthome_hub/upload_image', filename: uploadName, data: b64 });
+      cfgDraft.rooms[idx].image = res.url;
+      renderCfgModal(true);
+      toast('Bild hochgeladen: ' + String(res.url || '').split('?')[0]);
+    } else {
+      cfgDraft.rooms[idx].image = b64;
+      renderCfgModal(true);
+      toast('Bild als Base64 übernommen (Demo)');
+    }
+  } catch (err) {
+    const errMsg = (err && (err.message || err.error?.message || String(err))) || 'Unbekannter Fehler';
+    toast('Upload fehlgeschlagen: ' + errMsg);
   }
 });
 
 document.addEventListener('toggle', e => {
-  // Ignore auto-expand toggles during active search so pre-search state stays intact
-  if (cfgSearchPreOpen !== null) return;
+  if (!cfgDraft || cfgSearchPreOpen !== null) return;
   const b = e.target && e.target.closest && e.target.closest('details.cfg-box');
   if (b && b.dataset && b.dataset.boxKey) {
     if (b.open) cfgOpenBoxes.add(b.dataset.boxKey);

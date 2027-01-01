@@ -153,7 +153,7 @@
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
-  transition: .15s;
+  transition: background-color .15s, border-color .15s, color .15s;
 }
 
 .mh-player-pill:active {
@@ -332,6 +332,7 @@
 }
 
 .mh-transport .mh-btn-pri {
+  box-shadow: 0 4px 14px rgba(124, 108, 240, .45);
   box-shadow: 0 4px 14px color-mix(in srgb, var(--acc) 45%, transparent);
 }
 
@@ -371,10 +372,13 @@
 }
 
 .mh-prog-fill {
+  width: 100%;
   height: 100%;
   border-radius: 999px;
   background: linear-gradient(90deg, var(--acc), var(--cool));
-  transition: width .5s linear;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform .5s linear;
 }
 
 .mh-prog-times {
@@ -448,9 +452,9 @@
   gap: 10px;
   padding: 12px;
   border-radius: 14px;
-  background: rgba(10, 11, 24, .75);
+  background: rgba(12, 13, 28, .96);
+  border: 1px solid rgba(124, 108, 240, .4);
   border: 1px solid color-mix(in srgb, var(--acc) 40%, var(--line));
-  backdrop-filter: blur(12px);
 }
 
 .mh-mr-hdr {
@@ -533,7 +537,7 @@
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
-  transition: .15s;
+  transition: background-color .15s, border-color .15s, color .15s;
 }
 
 .mh-tab:active {
@@ -624,9 +628,9 @@
   gap: 8px;
   padding: 12px;
   border-radius: 14px;
-  background: rgba(10, 11, 24, .78);
+  background: rgba(12, 13, 28, .96);
+  border: 1px solid rgba(124, 108, 240, .38);
   border: 1px solid color-mix(in srgb, var(--acc) 38%, var(--line));
-  backdrop-filter: blur(12px);
 }
 
 .mh-q-hdr {
@@ -682,6 +686,7 @@
   gap: 6px;
   max-height: 230px;
   overflow-y: auto;
+  contain: content;
 }
 
 .mh-q-row {
@@ -794,7 +799,7 @@
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-  transition: .15s;
+  transition: background-color .15s, border-color .15s, color .15s;
 }
 
 .mh-genre-chip.on {
@@ -830,7 +835,7 @@
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
-  transition: .15s;
+  transition: background-color .15s, border-color .15s, transform .15s;
   min-width: 0;
 }
 
@@ -872,6 +877,7 @@
   max-height: 290px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  contain: content;
 }
 
 .mh-result-row {
@@ -896,7 +902,7 @@
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
-  transition: .15s;
+  transition: background-color .15s, border-color .15s, transform .15s;
 }
 
 .mh-q-add-btn {
@@ -975,7 +981,21 @@
 
 .mh-hint.warn {
   color: var(--warn);
+  border-color: rgba(245, 158, 11, .45);
   border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+}
+
+/* Performance Mode (Alte Hardware / Tablets / Raspberry Pi) */
+html.perf-mode .mh-np-bg {
+  display: none !important;
+}
+html.perf-mode .mh-prog-fill,
+html.perf-mode .mh-player-pill,
+html.perf-mode .mh-tab,
+html.perf-mode .mh-genre-chip,
+html.perf-mode .mh-radio-tile,
+html.perf-mode .mh-result-item {
+  transition: none !important;
 }
 
 /* ==========================================================================

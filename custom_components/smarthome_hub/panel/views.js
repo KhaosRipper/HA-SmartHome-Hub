@@ -259,7 +259,7 @@ function devicesCard(customFilterRoom = null, customTitle = null, tabFilter = 'g
   if (!list.length && !ui.editMode && ctx.pageId) return '';
   const infos = list.map(d => ({ d, i: devInfo(d) }));
   const active = infos.filter(x => x.i.on).length;
-  const today = new Date().toLocaleDateString(getLocale(), { day: '2-digit', month: 'short', year: 'numeric' });
+  const today = fmtDT(new Date(), getLocale(), { day: '2-digit', month: 'short', year: 'numeric' });
   const rows = infos.map(({ d, i }) => {
     const p = d.power ? num(d.power) : null, e = d.energy ? num(d.energy) : null;
     const since = i.on && i.s && i.s.last_changed ? Date.parse(i.s.last_changed) : 0;
@@ -274,7 +274,7 @@ function devicesCard(customFilterRoom = null, customTitle = null, tabFilter = 'g
       </div>
       <div class="st ${i.cls}" data-act="devDetail" data-e="${esc(d.entity)}" data-name="${esc(d.name)}" style="cursor:pointer"><i></i>${esc(i.label)}</div>
       <div>${p == null ? '—' : fmt(p, 0) + ' W'}</div>
-      <div>${since ? `<span class="rt" data-since="${since}">${fmtDur(Date.now() - since)}</span>` : '—'}</div>
+      <div>${since ? `<span class="rt" data-since="${since}"></span>` : '—'}</div>
       <div>${e == null ? '—' : fmt(e, 1) + ' kWh'}</div>
       <div class="sw ${i.on ? 'on' : ''} ${canToggle ? '' : 'dis'}" data-act="dev" data-e="${esc(d.entity)}"><i></i></div></div>`;
   }).join('');
@@ -298,9 +298,10 @@ function coversCard(filterRoom = null, customTitle = null) {
       ? `<section class="card covers-card"><div class="ch"><b>${esc(titleTxt)}</b></div><div class="page-note">${tr('Keine Rolläden für diese Seite zugeordnet.', 'No covers assigned to this page.')}</div></section>`
       : '';
   }
-  const openCount = list.filter(c => devInfo(c).on).length;
+  let openCount = 0;
   const rows = list.map(c => {
     const i = devInfo(c);
+    if (i.on) openCount++;
     const pos = i.s && i.s.attributes && i.s.attributes.current_position != null ? i.s.attributes.current_position : null;
     const barWidth = pos != null ? pos : (i.on ? 100 : 0);
     const subTxt = pos != null ? `${pos} %` : i.label;
@@ -794,7 +795,7 @@ function presenceCard(forceShow = false, customTitle = null) {
     return `<div class="presence-chip" style="display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:30px;background:rgba(255,255,255,.03);border:1px solid var(--line);min-width:0">
       <div style="position:relative;width:34px;height:34px;flex-shrink:0">
         ${avatar
-          ? `<img src="${esc(avatar)}" style="width:34px;height:34px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,.2)" alt="">`
+          ? `<img src="${esc(avatar)}" style="width:34px;height:34px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,.2)" alt="" loading="lazy" decoding="async">`
           : `<div style="width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.08);display:grid;place-items:center;font-size:13px;font-weight:700;color:var(--txt)">${esc(name.slice(0, 2).toUpperCase())}</div>`}
         <span style="position:absolute;bottom:0;right:0;width:10px;height:10px;border-radius:50%;background:${dotCol};border:2px solid var(--bg,#080912)"></span>
       </div>
@@ -822,8 +823,8 @@ function routinesCard(customTitle = null) {
   const buttons = list.map(r => {
     const col = r.color || 'acc';
     const icon = r.icon || 'scenes';
-    return `<button class="routine-btn" style="flex:1;min-width:140px;display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:var(--r,16px);background:rgba(255,255,255,.03);border:1px solid var(--line);cursor:pointer;transition:all .2s;text-align:left" data-act="routineClick" data-e="${esc(r.entity)}" data-name="${esc(r.name)}">
-      <div style="width:36px;height:36px;border-radius:10px;background:color-mix(in srgb, var(--${col}, var(--acc)) 18%, transparent);color:var(--${col}, var(--acc));display:grid;place-items:center;flex-shrink:0">
+    return `<button class="routine-btn" style="flex:1;min-width:140px;display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:var(--r,16px);background:rgba(255,255,255,.03);border:1px solid var(--line);cursor:pointer;transition:background-color .2s,border-color .2s;text-align:left" data-act="routineClick" data-e="${esc(r.entity)}" data-name="${esc(r.name)}">
+      <div style="width:36px;height:36px;border-radius:10px;background:rgba(124,108,240,.18);background:color-mix(in srgb, var(--${col}, var(--acc)) 18%, transparent);color:var(--${col}, var(--acc));display:grid;place-items:center;flex-shrink:0">
         ${ic(icon, 18)}
       </div>
       <div style="min-width:0;flex:1">
@@ -886,7 +887,7 @@ function ventilationCard(forceShow = false, filterRoom = null, customTitle = nul
             <b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.name)}</b>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
-            <span class="rt vent-timer-rt ${it.warnTriggered ? 'warn-pulse' : ''}" data-since="${it.since}">${fmtDur(it.durationMs)}</span>
+            <span class="rt vent-timer-rt ${it.warnTriggered ? 'warn-pulse' : ''}" data-since="${it.since}"></span>
             <span class="vent-timer-lbl">${statusTxt}</span>
           </div>
         </div>`;
@@ -1377,8 +1378,9 @@ function powerFlowCard(title = 'Power Flow') {
       <circle cx="340" cy="175" r="${R}" class="pf-ring" stroke="#f59e0b" stroke-dasharray="${sPv} ${C}" stroke-dashoffset="${-(sGrid + sBat)}" transform="rotate(-90 340 175)"/>`;
   }
 
-  const dot = (path, color, active) => active ? `
-    <circle r="4.5" fill="${color}" filter="drop-shadow(0 0 5px ${color})">
+  const perfMode = typeof getEffectivePerformanceMode === 'function' && getEffectivePerformanceMode();
+  const dot = (path, color, active) => (active && !perfMode) ? `
+    <circle r="4.5" fill="${color}">
       <animateMotion dur="2.2s" repeatCount="indefinite" path="${path}"/>
     </circle>` : '';
 
@@ -1501,14 +1503,24 @@ function powerFlowHacsCard(w) {
 }
 
 function updatePFC() {
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (typeof isScreensaverActive !== 'undefined' && isScreensaverActive) return;
   const h = getHass(); if (!h) return;
-  Object.values(pfcCache).forEach(({ el }) => { try { el.hass = h; } catch (e) {} });
+  Object.values(pfcCache).forEach(({ el }) => { if (el && el.isConnected) { try { el.hass = h; } catch (e) {} } });
 }
 function mountPFC() {
-  document.querySelectorAll('.pfc-host').forEach(host => {
-    const entry = pfcCache[host.dataset.pfc];
-    if (entry) host.appendChild(entry.el);
+  const hosts = document.querySelectorAll('.pfc-host');
+  const activeKeys = new Set();
+  hosts.forEach(host => {
+    const k = host.dataset.pfc;
+    activeKeys.add(k);
+    const entry = pfcCache[k];
+    if (entry && entry.el.parentElement !== host) host.appendChild(entry.el);
   });
+  const cacheKeys = Object.keys(pfcCache);
+  if (cacheKeys.length > 12) {
+    cacheKeys.forEach(k => { if (!activeKeys.has(k)) delete pfcCache[k]; });
+  }
   updatePFC();
 }
 
@@ -1650,7 +1662,7 @@ function renderCustomWidget(w, widgetKey = 'sh_default') {
     const mediaHtml = useGo2
       ? `<iframe src="${esc(`${host}/stream.html?src=${encodeURIComponent(resolvedStream)}&mode=webrtc`)}" allow="autoplay; fullscreen" allowfullscreen></iframe>`
       : (resolvedEnt && camUrl(resolvedEnt, true)
-        ? `<img src="${esc(camUrl(resolvedEnt, true))}" alt="${esc(camTitle)}">`
+        ? `<img src="${esc(camUrl(resolvedEnt, true))}" alt="${esc(camTitle)}" loading="lazy" decoding="async">`
         : `<div class="cam-placeholder">${ic('camera', 26)}<span>${t('cam.unavailable')}</span></div>`);
     return `<section class="cam-card" style="cursor:pointer" data-act="camCardBig" data-webrtc="${esc(resolvedStream)}" data-cam="${esc(resolvedEnt)}" data-title="${esc(camTitle)}">
       <div class="cam-hdr">
@@ -1696,8 +1708,15 @@ function energyPricesCard(customTitle, forceShow = false) {
 
   const getCol = val => val < cheapThresh ? '#34d399' : (val > expThresh ? '#ef4444' : '#fcd34d');
 
-  // Nächste 24h rendern
-  const startIndex = allPrices.findIndex(p => (p.starts_at || p.start_time || '').startsWith(curHourIso)) || now.getHours();
+  // Nächste 24h rendern (lokale Stunde statt UTC-Prefix, -1-Fallback fixen)
+  const localHour = now.getHours();
+  let startIndex = allPrices.findIndex(p => {
+    const raw = p.starts_at || p.start_time;
+    if (!raw) return false;
+    const d = new Date(raw);
+    return !isNaN(d.getTime()) && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate() && d.getHours() === localHour;
+  });
+  if (startIndex < 0) startIndex = Math.min(localHour, Math.max(0, allPrices.length - 1));
   const next24 = allPrices.slice(startIndex, startIndex + 24);
   const maxP = Math.max(...next24.map(p => (p.total || p.price || 0) * mult), expThresh);
   
@@ -1749,12 +1768,13 @@ function wallboxCard(customTitle, forceShow = false) {
   const stLbl = isCharging ? t('bat.charging', { w: fmt(pwr, 0) }) : (isConnected ? t('energy.connected') : t('energy.not_connected'));
   const stateCol = isCharging ? 'var(--ok)' : (isConnected ? 'var(--acc2)' : 'var(--mut)');
   
-  // Modus Toggle (wenn input_select oder switch)
+  // Modus Toggle (wenn input_select / select Optionen durchschalten, sonst toggle)
   let modeBtn = '';
   if (modeS) {
-    const modes = modeS.attributes.options || ['PV', 'Schnell'];
     const curM = modeS.state;
-    modeBtn = `<button class="pill" style="font-size:10px;padding:3px 8px;border-color:var(--line)" data-act="callService" data-e="${esc(cfg.modeEntity)}" data-srv="toggle" title="${t('energy.charge_mode')}: ${esc(curM)}">🔄 ${esc(curM)}</button>`;
+    const mDom = dom(cfg.modeEntity);
+    const srv = (mDom === 'select' || mDom === 'input_select') ? 'select_next' : 'toggle';
+    modeBtn = `<button class="pill" style="font-size:10px;padding:3px 8px;border-color:var(--line)" data-act="callService" data-e="${esc(cfg.modeEntity)}" data-srv="${srv}" title="${t('energy.charge_mode')}: ${esc(curM)}">🔄 ${esc(curM)}</button>`;
   }
 
   return `<section class="card wallbox-card">
@@ -1839,7 +1859,7 @@ function appliancesCard(customTitle, forceShow = false, filterRoom = null) {
     const remPrefix = tr('Noch', 'Left:');
     if (sRem && stateIsUsable(sRem)) {
       if (/^\d{4}-\d{2}-\d{2}/.test(sRem.state) || sRem.attributes?.device_class === 'timestamp') {
-        const cd = formatCountdown(a.remainEntity);
+        const cd = cdRem || formatCountdown(a.remainEntity);
         remStr = cd === t('rain.now') ? tr('Fertig', 'Done') : (cd ? `${remPrefix} ${cd}` : '');
       } else if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(String(sRem.state).trim())) {
         remStr = `${remPrefix} ${String(sRem.state).trim().replace(/:00$/, '')}`;
@@ -1955,7 +1975,7 @@ function buliTeamCard(w) {
       <div style="border-bottom:${borderBottom};">
         <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 24px;text-align:center">
           <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:8px">
-            <img src="${esc(a.team_logo || '')}" style="width:48px;height:48px;object-fit:contain" alt="">
+            <img src="${esc(a.team_logo || '')}" loading="lazy" decoding="async" style="width:48px;height:48px;object-fit:contain" alt="">
             <span style="font-weight:600;font-size:14px">${esc(home)}</span>
           </div>
           <div style="flex:1;display:flex;flex-direction:column;gap:4px">
@@ -1963,12 +1983,12 @@ function buliTeamCard(w) {
             <div style="color:var(--mut);font-size:12px;font-weight:500">${isPost ? 'FT - ' : ''}${dateStr}</div>
           </div>
           <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:8px">
-            <img src="${esc(a.opponent_logo || '')}" style="width:48px;height:48px;object-fit:contain" alt="">
+            <img src="${esc(a.opponent_logo || '')}" loading="lazy" decoding="async" style="width:48px;height:48px;object-fit:contain" alt="">
             <span style="font-weight:600;font-size:14px">${esc(away)}</span>
           </div>
         </div>
         <div style="padding:12px 16px;background:rgba(255,255,255,.03);border-top:1px solid var(--line);display:flex;align-items:center;gap:12px">
-          <div style="color:${statusColor};display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:color-mix(in srgb, ${statusColor} 15%, transparent)">${ic(statusIcon, 14)}</div>
+          <div style="color:${statusColor};display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:rgba(255,255,255,.08);background:color-mix(in srgb, ${statusColor} 15%, transparent)">${ic(statusIcon, 14)}</div>
           <div><b style="display:block;font-size:13px">${statusText}</b><small style="color:var(--mut);font-size:11px;display:block;margin-top:2px">${esc(subText)}</small></div>
         </div>
       </div>
@@ -1989,16 +2009,17 @@ function buliMatchdayCard(w) {
 
   if (!h || !h.states) return `<section class="card"><div class="ch"><b>${esc(title)}</b></div><div class="mut sm">${t('weather.no_data')}</div></section>`;
 
-  const matches = Object.values(h.states).filter(s =>
-    s && s.entity_id && s.entity_id.startsWith('sensor.') &&
-    s.attributes &&
-    s.attributes.team_homeaway === 'home' &&
-    s.attributes.team_score !== undefined
-  ).sort((a, b) => {
-    const da = a.attributes.date ? new Date(a.attributes.date).getTime() : 0;
-    const db = b.attributes.date ? new Date(b.attributes.date).getTime() : 0;
-    return da - db;
-  });
+  const rawMatches = [];
+  for (const id in h.states) {
+    if (!id.startsWith('sensor.')) continue;
+    const s = h.states[id];
+    const a = s && s.attributes;
+    if (a && a.team_homeaway === 'home' && a.team_score !== undefined) {
+      rawMatches.push({ s, ts: a.date ? (Date.parse(a.date) || 0) : 0 });
+    }
+  }
+  rawMatches.sort((x, y) => x.ts - y.ts);
+  const matches = rawMatches.map(x => x.s);
 
   const rows = matches.map(s => {
     const a = s.attributes;
@@ -2059,7 +2080,7 @@ function buliTableCard(w) {
     return `<div class="buli-row ${bg}">
       <div class="buli-c" style="background:${esc(col)}"></div>
       <div class="text-center font-bold" style="width:20px">${gs('rank')}</div>
-      <div style="flex:1;display:flex;align-items:center;gap:8px;min-width:0"><img src="${esc(logo)}" style="width:18px;height:18px;object-fit:contain" alt=""><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(clean(tm.displayName))}</b></div>
+      <div style="flex:1;display:flex;align-items:center;gap:8px;min-width:0"><img src="${esc(logo)}" style="width:18px;height:18px;object-fit:contain" alt="" loading="lazy" decoding="async"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(clean(tm.displayName))}</b></div>
       <div class="text-center" style="width:18px">${gs('gamesPlayed')}</div>
       <div class="text-center" style="width:18px">${gs('wins')}</div>
       <div class="text-center" style="width:18px">${gs('ties')}</div>
@@ -2158,7 +2179,7 @@ function f1NextRaceCard(w) {
   return `<section class="f1-card">
     <div class="f1-header">
       <div style="display:flex;align-items:center;gap:10px">
-        ${flagUrl ? `<img src="${esc(flagUrl)}" style="width:26px;height:18px;object-fit:cover;border-radius:3px" alt="">` : ''}
+        ${flagUrl ? `<img src="${esc(flagUrl)}" style="width:26px;height:18px;object-fit:cover;border-radius:3px" alt="" loading="lazy" decoding="async">` : ''}
         <div>
           <div class="f1-title">${esc(raceName)}</div>
           <div class="mut sm" style="text-transform:uppercase;letter-spacing:1px">${esc(circuit)}${loc ? ' · ' + esc(loc) : ''}</div>
@@ -2174,7 +2195,7 @@ function f1NextRaceCard(w) {
 
     ${mapUrl ? `<div class="f1-map">
       <div class="mut sm" style="text-align:left;letter-spacing:1px;margin-bottom:8px">CIRCUIT MAP</div>
-      <img src="${esc(mapUrl)}" alt="Track Map">
+      <img src="${esc(mapUrl)}" alt="Track Map" loading="lazy" decoding="async">
       <div class="mut sm" style="margin-top:8px">${esc(circuit)} ${round ? '· ' + esc(round) : ''}</div>
     </div>` : ''}
 
@@ -2408,7 +2429,8 @@ function getBadgeValue(ent) {
   if (/^\d{4}-\d{2}-\d{2}/.test(s.state) || s.attributes.device_class === 'timestamp') {
     return formatCountdown(ent);
   }
-  return parseFloat(s.state) ? fmt(parseFloat(s.state), 1) : s.state;
+  const n = Number(s.state);
+  return (s.state !== '' && s.state != null && Number.isFinite(n)) ? fmt(n, 1) : s.state;
 }
 
 function homeHeaderBadges() {
@@ -2501,9 +2523,11 @@ function getCalendarEntityColor(entity) {
   const hash = [...String(entity || '')].reduce((a, c) => a + c.charCodeAt(0), 0);
   return CAL_PALETTE[hash % CAL_PALETTE.length];
 }
-function isEventOnDay(ev, dayDate) {
-  const dayStart = new Date(dayDate.getFullYear(), dayDate.getMonth(), dayDate.getDate(), 0, 0, 0, 0).getTime();
-  const dayEnd = dayStart + 86400000;
+function isEventOnDay(ev, dayDateOrStart, maybeEnd) {
+  const dayStart = (typeof dayDateOrStart === 'number')
+    ? dayDateOrStart
+    : new Date(dayDateOrStart.getFullYear(), dayDateOrStart.getMonth(), dayDateOrStart.getDate(), 0, 0, 0, 0).getTime();
+  const dayEnd = (typeof maybeEnd === 'number') ? maybeEnd : (dayStart + 86400000);
   const evStart = ev.startMs;
   const evEnd = (Number.isFinite(ev.endMs) && ev.endMs > evStart) ? ev.endMs : (ev.allDay ? evStart + 86400000 : evStart + 3600000);
   return evStart < dayEnd && evEnd > dayStart;
@@ -2611,9 +2635,17 @@ async function ensureCalendarMonthLoaded(offset = homeCalendarState.monthOffset,
     }));
     const events = dedupeCalendarEvents(results.flat());
     homeCalendarState.monthCache[mRange.monthKey] = { events, loadedAt: Date.now(), entSig };
+    const mKeys = Object.keys(homeCalendarState.monthCache);
+    if (mKeys.length > 6) {
+      mKeys.sort((a, b) => (homeCalendarState.monthCache[a].loadedAt || 0) - (homeCalendarState.monthCache[b].loadedAt || 0));
+      while (mKeys.length > 6) delete homeCalendarState.monthCache[mKeys.shift()];
+    }
     homeCalendarState.loadedAt = Date.now();
     homeCalendarState.rev++;
     return events;
+  } catch (err) {
+    homeCalendarState.monthCache[mRange.monthKey] = { events: [], loadedAt: Date.now() - 4 * 60 * 1000, entSig };
+    return [];
   } finally {
     if (homeCalendarState._loadingMonth === mRange.monthKey) homeCalendarState._loadingMonth = null;
     if (typeof tick === 'function') tick(true);
@@ -2667,9 +2699,10 @@ async function refreshHomeCalendars(force = false) {
 }
 function formatCalEventTime(ev) {
   if (ev.allDay) return t('cal.all_day');
-  const t1 = new Date(ev.startMs).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
+  const loc = getLocale();
+  const t1 = fmtDT(new Date(ev.startMs), loc, { hour: '2-digit', minute: '2-digit' });
   if (Number.isFinite(ev.endMs) && ev.endMs > ev.startMs) {
-    const t2 = new Date(ev.endMs).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
+    const t2 = fmtDT(new Date(ev.endMs), loc, { hour: '2-digit', minute: '2-digit' });
     return `${t1} – ${t2}${t('cal.clock_suffix')}`;
   }
   return `${t1}${t('cal.clock_suffix')}`;
@@ -2736,15 +2769,17 @@ function homeCalendarCard(daysCount = 7, customTitle = null, ctxType = 'home', o
       const isToday = key === todayKey;
       const isSel = key === selKey;
       if (isSel) selectedDayObj = cellDate;
-      const dayEvents = monthEvents.filter(ev => isEventOnDay(ev, cellDate));
+      const dStart = cellDate.getTime(), dEnd = dStart + 86400000;
+      const dayEvents = monthEvents.filter(ev => isEventOnDay(ev, dStart, dEnd));
       cells.push({ cellDate, key, inMonth, isToday, isSel, dayEvents });
     }
     if (!cells.some(c => c.key === selKey)) {
       const fallbackCell = cells.find(c => c.isToday) || cells.find(c => c.inMonth) || cells[0];
       if (fallbackCell) selectedDayObj = fallbackCell.cellDate;
     }
-    const selEvents = monthEvents.filter(ev => isEventOnDay(ev, selectedDayObj));
-    const selDateTitle = selectedDayObj.toLocaleDateString(getLocale(), { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
+    const selStart = new Date(selectedDayObj.getFullYear(), selectedDayObj.getMonth(), selectedDayObj.getDate(), 0, 0, 0, 0).getTime();
+    const selEvents = monthEvents.filter(ev => isEventOnDay(ev, selStart, selStart + 86400000));
+    const selDateTitle = fmtDT(selectedDayObj, getLocale(), { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
     const selDetailListHtml = selEvents.length
       ? selEvents.map(ev => `<div class="cal-detail-item" style="--ev-c:${esc(ev.color || 'var(--acc2)')}">
           <div class="cal-detail-time">${esc(formatCalEventTime(ev))}</div>
@@ -2854,11 +2889,12 @@ function homeCalendarCard(daysCount = 7, customTitle = null, ctxType = 'home', o
 
   // 3. google (Google-Kalender-Stil: Farbige abgerundete Termin-Pillen, Rasterlinien, rote aktuelle Tages-/Zeitlinie)
   if (style === 'google') {
-    const nowTimeStr = now.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
+    const loc = getLocale();
+    const nowTimeStr = fmtDT(now, loc, { hour: '2-digit', minute: '2-digit' });
     const gRows = daysList.map(d => {
-      const wdShort = d.day.toLocaleDateString(getLocale(), { weekday: 'short' }).replace('.', '');
+      const wdShort = fmtDT(d.day, loc, { weekday: 'short' }).replace('.', '');
       const pills = d.events.map(ev => `<div class="cal-google-pill" style="--ev-c:${esc(ev.color || '#38bdf8')}">
-        <span class="cal-google-pill-time">${esc(ev.allDay ? t('cal.all_day') : new Date(ev.startMs).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' }))}</span>
+        <span class="cal-google-pill-time">${esc(ev.allDay ? t('cal.all_day') : fmtDT(new Date(ev.startMs), loc, { hour: '2-digit', minute: '2-digit' }))}</span>
         <b class="cal-google-pill-title">${esc(ev.summary)}</b>
         ${ev.location ? `<small class="cal-google-pill-loc">· ${esc(ev.location)}</small>` : ''}
       </div>`).join('');

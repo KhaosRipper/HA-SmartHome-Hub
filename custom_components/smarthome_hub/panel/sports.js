@@ -137,7 +137,8 @@ function translateRoundDe(raw) {
 
 // State & Cache für alle Sport-Widgets
 const sportsHubState = {
-  cache: {},       // key -> { loading, loadedAt, error, teamInfo, events, focusEvent, focusSummary, standings, standLeagueName, roster }
+  rev: 0,
+  cache: {},       // key -> { loading, loadedAt, standingsLoadedAt, rosterLoadedAt, error, teamInfo, events, focusEvent, focusSummary, standings, standLeagueName, roster }
   uiState: {},     // widgetKey -> { tab: 'overview'|'matches'|'table'|'roster', compFilter: 'all', matchSubTab: 'upcoming' }
   modal: {         // State für das Match-Detail-Modal (#sm)
     loading: false,
@@ -146,6 +147,7 @@ const sportsHubState = {
     eventId: '',
     tab: 'events', // 'events' | 'stats' | 'lineups'
     summary: null,
+    parsed: null,
     fallback: null
   },
   editorSearch: {  // Live-Suchergebnisse im Editor
@@ -369,15 +371,16 @@ function parseSummaryDetails(summaryJson) {
 }
 
 async function fetchJsonSafe(url) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), 8000) : null;
   try {
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timeout = controller ? setTimeout(() => controller.abort(), 8000) : null;
     const r = await fetch(url, controller ? { signal: controller.signal } : undefined);
-    if (timeout) clearTimeout(timeout);
     if (!r.ok) return null;
     return await r.json();
   } catch (e) {
     return null;
+  } finally {
+    if (timeout) clearTimeout(timeout);
   }
 }
 
@@ -423,14 +426,17 @@ async function fetchSportsHubDataAsync(w, entry) {
 
   try {
     if (teamId) {
-      // 1. Team-Schedule (Vergangenheit/Live + Zukunft) + Tabelle + Kader parallel abrufen
+      const nowMs = Date.now();
+      const needStandings = !entry.standingsLoadedAt || (nowMs - entry.standingsLoadedAt >= 15 * 60 * 1000) || !entry.standings.length;
+      const needRoster = !entry.rosterLoadedAt || (nowMs - entry.rosterLoadedAt >= 24 * 60 * 60 * 1000) || !entry.roster.length;
+      // 1. Team-Schedule (Vergangenheit/Live + Zukunft) + Tabelle (15m TTL) + Kader (24h TTL)
       const [pastJson, fixJson, standJson, rosterJson] = await Promise.all([
         fetchJsonSafe(`https://site.api.espn.com/apis/site/v2/sports/${sport}/${schedLeague}/teams/${teamId}/schedule`),
         sport === 'soccer'
           ? fetchJsonSafe(`https://site.api.espn.com/apis/site/v2/sports/${sport}/${schedLeague}/teams/${teamId}/schedule?fixture=true`)
           : Promise.resolve(null),
-        fetchJsonSafe(`https://site.api.espn.com/apis/v2/sports/${sport}/${league}/standings`),
-        fetchJsonSafe(`https://site.api.espn.com/apis/site/v2/sports/${sport}/${league}/teams/${teamId}/roster`)
+        needStandings ? fetchJsonSafe(`https://site.api.espn.com/apis/v2/sports/${sport}/${league}/standings`) : Promise.resolve(null),
+        needRoster ? fetchJsonSafe(`https://site.api.espn.com/apis/site/v2/sports/${sport}/${league}/teams/${teamId}/roster`) : Promise.resolve(null)
       ]);
 
       const rawTeam = pastJson?.team || fixJson?.team || rosterJson?.team || {};
@@ -475,12 +481,18 @@ async function fetchSportsHubDataAsync(w, entry) {
       }
 
       // Tabelle parsen (inkl. Conference-Erkennung für NFL/NBA/NHL)
-      const parsedStand = parseStandingsEntries(standJson, teamId);
-      entry.standings = parsedStand.rows;
-      entry.standLeagueName = parsedStand.leagueName || translateLeagueNameDe(standJson?.name || standJson?.shortName || league);
+      if (standJson) {
+        const parsedStand = parseStandingsEntries(standJson, teamId);
+        entry.standings = parsedStand.rows;
+        entry.standLeagueName = parsedStand.leagueName || translateLeagueNameDe(standJson?.name || standJson?.shortName || league);
+        entry.standingsLoadedAt = Date.now();
+      }
 
       // Kader parsen
-      entry.roster = parseRosterEntries(rosterJson);
+      if (rosterJson) {
+        entry.roster = parseRosterEntries(rosterJson);
+        entry.rosterLoadedAt = Date.now();
+      }
     } else {
       // Liga-Modus (ohne spezifisches Team): Scoreboard + Standings laden
       const [sbJson, standJson] = await Promise.all([
@@ -520,8 +532,11 @@ async function fetchSportsHubDataAsync(w, entry) {
     entry.error = 'Sportdaten konnten nicht geladen werden.';
   } finally {
     entry.loading = false;
+    sportsHubState.rev++;
     const subContent = typeof document !== 'undefined' ? document.getElementById('subpage-content') : null;
-    if (subContent) subContent._lastHtml = null;
+    if (subContent && subContent.querySelector && subContent.querySelector('.gsp-card')) {
+      subContent._lastHtml = null;
+    }
     if (typeof tick === 'function') tick(true);
   }
 }
@@ -646,6 +661,7 @@ function parseRosterEntries(rosterJson) {
 }
 
 function formatSportsMatchDate(dateMs, state, statusDetail, displayClock) {
+  if (state === 'in') return `● LIVE ${displayClock || statusDetail || ''}`.trim();
   if (!dateMs) return statusDetail || '';
   const d = new Date(dateMs);
   const now = new Date();
@@ -653,19 +669,15 @@ function formatSportsMatchDate(dateMs, state, statusDetail, displayClock) {
   const matchDayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const diffDays = Math.round((matchDayStart - todayStart) / 86400000);
 
-  const timeStr = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-  const dateShort = d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
-
-  if (state === 'in') {
-    return `● LIVE ${displayClock || statusDetail || ''}`.trim();
-  }
   if (state === 'post') {
     if (diffDays === 0) return 'Endstand · Heute';
     if (diffDays === -1) return 'Endstand · Gestern';
-    return `Endstand · ${d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' })}`;
+    return `Endstand · ${fmtDT(d, 'de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' })}`;
   }
+  const timeStr = fmtDT(d, 'de-DE', { hour: '2-digit', minute: '2-digit' });
   if (diffDays === 0) return `Heute, ${timeStr}`;
   if (diffDays === 1) return `Morgen, ${timeStr}`;
+  const dateShort = fmtDT(d, 'de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
   return `${dateShort} · ${timeStr}`;
 }
 
@@ -710,7 +722,7 @@ function sportsHubCard(w, widgetKey = 'sh_default') {
   const headerHtml = showHeader ? `
     <div class="gsp-hdr">
       <div class="gsp-hdr-left">
-        ${tInfo.logo ? `<img class="gsp-club-logo" src="${esc(tInfo.logo)}" alt="">` : `<div class="gsp-club-fallback">${ic('soccer', 26)}</div>`}
+        ${tInfo.logo ? `<img class="gsp-club-logo" src="${esc(tInfo.logo)}" alt="" loading="lazy" decoding="async">` : `<div class="gsp-club-fallback">${ic('soccer', 26)}</div>`}
         <div class="gsp-hdr-titles">
           <div class="gsp-club-name">${esc(w.title || tInfo.name)}</div>
           <div class="gsp-club-sub">${esc(rankSubtitle)}</div>
@@ -775,7 +787,7 @@ function renderFocusMatchBlock(ev, focusSummary, sport, isHighlightShown = true)
       </div>
       <div class="gsp-focus-main">
         <div class="gsp-focus-team">
-          ${ev.home.logo ? `<img src="${esc(ev.home.logo)}" alt="">` : `<div class="gsp-logo-ph">${ic('soccer', 22)}</div>`}
+          ${ev.home.logo ? `<img src="${esc(ev.home.logo)}" alt="" loading="lazy" decoding="async">` : `<div class="gsp-logo-ph">${ic('soccer', 22)}</div>`}
           <span class="gsp-focus-tname">${esc(ev.home.shortName)}</span>
         </div>
         <div class="gsp-focus-center">
@@ -791,7 +803,7 @@ function renderFocusMatchBlock(ev, focusSummary, sport, isHighlightShown = true)
           <div class="gsp-focus-status ${isLive ? 'live' : ''}">${esc(statusStr)}</div>
         </div>
         <div class="gsp-focus-team">
-          ${ev.away.logo ? `<img src="${esc(ev.away.logo)}" alt="">` : `<div class="gsp-logo-ph">${ic('soccer', 22)}</div>`}
+          ${ev.away.logo ? `<img src="${esc(ev.away.logo)}" alt="" loading="lazy" decoding="async">` : `<div class="gsp-logo-ph">${ic('soccer', 22)}</div>`}
           <span class="gsp-focus-tname">${esc(ev.away.shortName)}</span>
         </div>
       </div>
@@ -845,11 +857,11 @@ function renderGoogleOverviewTab(w, entry, widgetKey) {
             <div class="gsp-up-teams">
               ${isNonDefaultLeague ? `<div class="gsp-up-comp">${esc(ev.leagueName)}</div>` : ''}
               <div class="gsp-up-trow">
-                ${ev.home.logo ? `<img src="${esc(ev.home.logo)}" alt="">` : `<span class="gsp-up-dot"></span>`}
+                ${ev.home.logo ? `<img src="${esc(ev.home.logo)}" alt="" loading="lazy" decoding="async">` : `<span class="gsp-up-dot"></span>`}
                 <span class="${ev.home.id === teamId ? 'gsp-me' : ''}">${esc(ev.home.shortName)}</span>
               </div>
               <div class="gsp-up-trow">
-                ${ev.away.logo ? `<img src="${esc(ev.away.logo)}" alt="">` : `<span class="gsp-up-dot"></span>`}
+                ${ev.away.logo ? `<img src="${esc(ev.away.logo)}" alt="" loading="lazy" decoding="async">` : `<span class="gsp-up-dot"></span>`}
                 <span class="${ev.away.id === teamId ? 'gsp-me' : ''}">${esc(ev.away.shortName)}</span>
               </div>
             </div>
@@ -919,7 +931,7 @@ function renderGoogleOverviewTab(w, entry, widgetKey) {
             <div class="gsp-trow ${isMe ? 'gsp-me' : ''}">
               <div class="c-rk">${r.rank}</div>
               <div class="c-tm">
-                ${r.logo ? `<img src="${esc(r.logo)}" alt="">` : ''}
+                ${r.logo ? `<img src="${esc(r.logo)}" alt="" loading="lazy" decoding="async">` : ''}
                 <span>${esc(r.shortName)}</span>
               </div>
               <div class="c-num">${esc(r.gp)}</div>
@@ -989,13 +1001,13 @@ function renderGoogleMatchesTab(w, entry, widgetKey, uiSt) {
         <div class="gsp-mrow-main">
           <div class="gsp-mrow-team home ${ev.home.id === teamId ? 'gsp-me' : ''}">
             <span>${esc(ev.home.name)}</span>
-            ${ev.home.logo ? `<img src="${esc(ev.home.logo)}" alt="">` : ''}
+            ${ev.home.logo ? `<img src="${esc(ev.home.logo)}" alt="" loading="lazy" decoding="async">` : ''}
           </div>
           <div class="gsp-mrow-score ${isLive ? 'live' : ''}">
             ${(isLive || isPost) ? `${esc(ev.home.score || '0')} : ${esc(ev.away.score || '0')}` : 'vs'}
           </div>
           <div class="gsp-mrow-team away ${ev.away.id === teamId ? 'gsp-me' : ''}">
-            ${ev.away.logo ? `<img src="${esc(ev.away.logo)}" alt="">` : ''}
+            ${ev.away.logo ? `<img src="${esc(ev.away.logo)}" alt="" loading="lazy" decoding="async">` : ''}
             <span>${esc(ev.away.name)}</span>
           </div>
         </div>
@@ -1051,7 +1063,7 @@ function renderGoogleFullTableTab(w, entry, teamId) {
             <div class="gsp-trow ${isMe ? 'gsp-me' : ''}">
               <div class="c-rk" style="border-left:3px solid ${r.noteColor || 'transparent'}">${r.rank}</div>
               <div class="c-tm">
-                ${r.logo ? `<img src="${esc(r.logo)}" alt="">` : ''}
+                ${r.logo ? `<img src="${esc(r.logo)}" alt="" loading="lazy" decoding="async">` : ''}
                 <span>${esc(r.name)}</span>
               </div>
               <div class="c-num">${esc(r.gp)}</div>
@@ -1120,9 +1132,12 @@ async function openSportsMatchModal(sport, league, eventId, homeName, awayName, 
   renderSportsMatchModal();
 
   const sumLeague = (sport === 'soccer') ? 'all' : (league || 'all');
+  const reqId = String(eventId || '');
   const raw = await fetchJsonSafe(`https://site.api.espn.com/apis/site/v2/sports/${sport}/${sumLeague}/summary?event=${eventId}`);
+  if (sportsHubState.modal.eventId !== reqId) return;
   sportsHubState.modal.loading = false;
   sportsHubState.modal.summary = raw;
+  sportsHubState.modal.parsed = parseSummaryDetails(raw);
   if (sm.open && sm.mode === 'sportsMatch') {
     renderSportsMatchModal();
   }
@@ -1158,14 +1173,14 @@ function renderSportsMatchModal() {
   const aLogo = aTeam.logos?.[0]?.href || aTeam.logo || '';
   const matchState = comp.status?.type?.state || 'pre';
   const isPreMatch = matchState === 'pre';
-  const hScore = isPreMatch ? '' : (home.score ?? '–');
-  const aScore = isPreMatch ? '' : (away.score ?? '–');
-  const matchDateMs = comp.date ? new Date(comp.date).getTime() : (m.fallback?.dateMs || 0);
+  const hScore = isPreMatch ? '' : (extractScoreVal(home) || '–');
+  const aScore = isPreMatch ? '' : (extractScoreVal(away) || '–');
+  const matchDateMs = comp.date ? Date.parse(comp.date) || 0 : (m.fallback?.dateMs || 0);
   const statusText = formatSportsMatchDate(matchDateMs, matchState, comp.status?.type?.shortDetail || '', comp.status?.displayClock || '');
   const leagueName = translateLeagueNameDe(raw?.header?.league?.name || '');
 
-  const parsed = parseSummaryDetails(raw);
-  const ytUrl = buildYoutubeHighlightsUrl(hName, aName, leagueName, m.fallback?.dateMs);
+  const parsed = m.parsed || (m.parsed = parseSummaryDetails(raw));
+  const ytUrl = buildYoutubeHighlightsUrl(hName, aName, leagueName, matchDateMs);
 
   // Form der letzten 5 Spiele (für Vorschau auf kommende Spiele)
   const formHtml = (raw?.lastFiveGames || []).map(tf => {
@@ -1178,14 +1193,14 @@ function renderSportsMatchModal() {
       const dStr = g.gameDate ? new Date(g.gameDate).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) : '';
       return `<div class="gsp-ev-row">
         <span class="gsp-ev-min" style="color:${col}">${resDe}</span>
-        ${g.opponentLogo ? `<img src="${esc(g.opponentLogo)}" style="width:18px;height:18px;object-fit:contain" alt="">` : ''}
+        ${g.opponentLogo ? `<img src="${esc(g.opponentLogo)}" style="width:18px;height:18px;object-fit:contain" alt="" loading="lazy" decoding="async">` : ''}
         <span style="flex:1">${esc(g.atVs === '@' ? '@ ' : 'vs ')}${esc(cleanSportsTeamName(g.opponent?.displayName || '', false))}</span>
         <b>${esc(g.score || '')}</b>
         <small class="mut">${esc(translateLeagueNameDe(g.leagueName || ''))} · ${esc(dStr)}</small>
       </div>`;
     }).join('');
     return `<div class="gsp-lineup-col">
-      <div class="gsp-lineup-hdr">${tLogo ? `<img src="${esc(tLogo)}" alt="">` : ''}<b>${esc(tName)}</b></div>
+      <div class="gsp-lineup-hdr">${tLogo ? `<img src="${esc(tLogo)}" alt="" loading="lazy" decoding="async">` : ''}<b>${esc(tName)}</b></div>
       <div class="gsp-ev-list">${games || '<div class="mut sm">Keine Daten</div>'}</div>
     </div>`;
   }).join('');
@@ -1228,8 +1243,8 @@ function renderSportsMatchModal() {
     tabBody = parsed.stats.length ? `
       <div class="gsp-modal-sec">
         ${parsed.stats.map(st => {
-          const total = (st.homeNum + st.awayNum) || 1;
-          const hPct = Math.round((st.homeNum / total) * 100);
+          const sum = st.homeNum + st.awayNum;
+          const hPct = sum > 0 ? Math.round((st.homeNum / sum) * 100) : 50;
           return `<div class="gsp-stat-bar-row">
             <div class="gsp-stat-vals"><b>${esc(st.homeVal)}</b><span>${esc(st.label)}</span><b>${esc(st.awayVal)}</b></div>
             <div class="gsp-stat-track"><div class="gsp-stat-fill" style="width:${hPct}%"></div></div>
@@ -1243,7 +1258,7 @@ function renderSportsMatchModal() {
         ${parsed.rosters.map(r => `
           <div class="gsp-lineup-col">
             <div class="gsp-lineup-hdr">
-              ${r.teamLogo ? `<img src="${esc(r.teamLogo)}" alt="">` : ''}
+              ${r.teamLogo ? `<img src="${esc(r.teamLogo)}" alt="" loading="lazy" decoding="async">` : ''}
               <div><b>${esc(r.teamName)}</b>${r.formation ? `<div class="mut sm">Formation: ${esc(r.formation)}</div>` : ''}</div>
             </div>
             <div class="gsp-modal-stitle">Startelf</div>
@@ -1267,7 +1282,7 @@ function renderSportsMatchModal() {
     <div class="gsp-focus" style="cursor:default;margin-bottom:14px">
       <div class="gsp-focus-main">
         <div class="gsp-focus-team">
-          ${hLogo ? `<img src="${esc(hLogo)}" alt="">` : ''}
+          ${hLogo ? `<img src="${esc(hLogo)}" alt="" loading="lazy" decoding="async">` : ''}
           <span class="gsp-focus-tname">${esc(hName)}</span>
         </div>
         <div class="gsp-focus-center">
@@ -1277,7 +1292,7 @@ function renderSportsMatchModal() {
           <div class="gsp-focus-status ${matchState === 'in' ? 'live' : ''}">${esc(statusText)}</div>
         </div>
         <div class="gsp-focus-team">
-          ${aLogo ? `<img src="${esc(aLogo)}" alt="">` : ''}
+          ${aLogo ? `<img src="${esc(aLogo)}" alt="" loading="lazy" decoding="async">` : ''}
           <span class="gsp-focus-tname">${esc(aName)}</span>
         </div>
       </div>
@@ -1306,6 +1321,7 @@ async function searchSportsTeamsInEditor(query, pi, wi) {
   if (typeof renderCfgModal === 'function') renderCfgModal(true);
 
   const json = await fetchJsonSafe(`https://site.web.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(q)}&limit=10`);
+  if (sportsHubState.editorSearch.query !== q) return;
   const items = json?.items || [];
   const results = items.filter(it => it.type === 'team' || it.type === 'league').map(it => ({
     kind: it.type,
@@ -1321,17 +1337,28 @@ async function searchSportsTeamsInEditor(query, pi, wi) {
 }
 
 function refreshAllSportsHubs(force = false) {
+  if (!force && ((typeof document !== 'undefined' && document.hidden) || (typeof isScreensaverActive !== 'undefined' && isScreensaverActive))) {
+    return;
+  }
+  const activeView = (typeof ui !== 'undefined' && ui.view) || 'dashboard';
+  const activeKeys = new Set();
   (CONFIG.customPages || []).forEach(p => {
+    const isActivePage = activeView === 'page:' + p.id;
     (p.widgets || []).forEach(w => {
       if (w && w.type === 'sports_hub' && w.show !== false) {
-        ensureSportsHubData(w, force);
+        activeKeys.add(getSportsWidgetConfigKey(w));
+        if (force || isActivePage) ensureSportsHubData(w, force);
       }
     });
   });
   (CONFIG.dashboardLayout || []).forEach(it => {
     if (it && it.isCustomWidget && it.widget && it.widget.type === 'sports_hub' && it.show !== false) {
-      ensureSportsHubData(it.widget, force);
+      activeKeys.add(getSportsWidgetConfigKey(it.widget));
+      if (force || activeView === 'dashboard') ensureSportsHubData(it.widget, force);
     }
+  });
+  Object.keys(sportsHubState.cache).forEach(k => {
+    if (!activeKeys.has(k)) delete sportsHubState.cache[k];
   });
 }
 

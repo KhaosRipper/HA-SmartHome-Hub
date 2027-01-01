@@ -536,13 +536,60 @@ function render() {
   if (newSide) newSide.scrollTop = sideScroll;
   mountPFC();
   if (typeof MediaHubWidget !== 'undefined') MediaHubWidget.mountAll();
+  if (typeof runtimeTick === 'function') runtimeTick();
 
   // Falls ein Geräte-Detail-Modal offen ist, live aktualisieren (sofern kein Slider gezogen wird)
-  if (sm.open && !document.activeElement?.classList?.contains('dd-slider')) {
+  if (sm.open && !isDraggingDdSlider && !document.activeElement?.classList?.contains('dd-slider')) {
     if (sm.mode === 'devDetail') renderDeviceDetailModal();
     else if (sm.mode === 'lgrpDetail') renderLightGroupModal();
   }
 }
+
+/* ---------- Lazy-Loader für den Konfigurator & Runtime-Einstellungs-Handler ---------- */
+let _editorLoadPromise = null;
+function ensureEditorLoaded() {
+  if (typeof openCfgEditor === 'function') return Promise.resolve();
+  if (_editorLoadPromise) return _editorLoadPromise;
+  _editorLoadPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = `editor.js?v=${encodeURIComponent(VERSION)}`;
+    s.onload = () => resolve();
+    s.onerror = () => { _editorLoadPromise = null; reject(new Error('editor.js load failed')); };
+    document.head.appendChild(s);
+  });
+  return _editorLoadPromise;
+}
+
+function closeCfgModalAndFree() {
+  const m = document.getElementById('cfgmodal');
+  if (m) m.classList.remove('show');
+  const sh = document.getElementById('cfgsheet');
+  if (sh) sh.innerHTML = '';
+  if (typeof cfgDraft !== 'undefined') cfgDraft = null;
+  if (typeof _cfgTabBuilders !== 'undefined') _cfgTabBuilders = null;
+  if (typeof clearEntityDatalist === 'function') clearEntityDatalist();
+}
+
+let isDraggingDdSlider = false;
+document.addEventListener('pointerdown', ev => {
+  if (ev.target && ev.target.closest && ev.target.closest('.dd-slider')) isDraggingDdSlider = true;
+}, true);
+['pointerup', 'pointercancel'].forEach(evName => {
+  document.addEventListener(evName, () => { isDraggingDdSlider = false; }, true);
+});
+
+document.addEventListener('change', e => {
+  const t = e.target;
+  const ent = t && t.dataset && t.dataset.ent;
+  if (!ent) return;
+  if (t.dataset.kind === 'num') call(dom(ent), 'set_value', { entity_id: ent, value: parseFloat(t.value) });
+  else if (t.dataset.kind === 'sel') call(dom(ent), 'select_option', { entity_id: ent, option: t.value });
+  else if (t.dataset.kind === 'dt' && t.value) {
+    if (t.dataset.t === 'time') call('input_datetime', 'set_datetime', { entity_id: ent, time: t.value.length === 5 ? t.value + ':00' : t.value });
+    else if (t.dataset.t === 'date') call('input_datetime', 'set_datetime', { entity_id: ent, date: t.value });
+    else call('input_datetime', 'set_datetime', { entity_id: ent, datetime: t.value.replace('T', ' ') + (t.value.length === 16 ? ':00' : '') });
+  }
+});
 
 /* ---------- Entitäten-Überwachung & Tick ---------- */
 let ENTITIES = [];
@@ -657,7 +704,15 @@ function rebuildEntitiesList() {
 }
 
 let lastSig = '';
+let _tickSkipToggle = false;
 function tick(force) {
+  if (!force && ((typeof document !== 'undefined' && document.hidden) || (typeof isScreensaverActive !== 'undefined' && isScreensaverActive))) {
+    return;
+  }
+  if (!force && typeof getEffectivePerformanceMode === 'function' && getEffectivePerformanceMode()) {
+    _tickSkipToggle = !_tickSkipToggle;
+    if (_tickSkipToggle) return;
+  }
   if (DEMO && getHass()) {
     ensureHassLiveSync();
   }
@@ -667,17 +722,21 @@ function tick(force) {
     return;
   }
   if (coverDrag.active) return;
+  const spRev = (typeof sportsHubState !== 'undefined' && sportsHubState.rev) || 0;
   const sig = ENTITIES.map(id => { const s = S(id); if (!s) return '-'; const a = s.attributes || {}; return [s.state, a.temperature, a.current_temperature, a.humidity, a.wind_speed, a.pressure, a.precipitation, a.hvac_action, a.current_position, a.fan_mode, a.preset_mode, a.percentage, a.brightness, a.color_temp_kelvin, a.volume_level, a.battery_level, a.battery].join('|'); }).join(';')
-    + `#${getLang()}:${ui.room}${ui.view}${ui.showAll}${ui.editMode}${ui.profileMenuOpen}${ui.seriesVer}${homeCalendarState.loadedAt}:${homeCalendarState.rev}:${homeCalendarState.monthOffset}:${homeCalendarState.selectedDateKey}:${CONFIG.calendarHomeStyle}:${CONFIG.calendarPageStyle}${weatherForecastState.loadedAt}${ui.unlockArmedUntil > Date.now()}:${canUseGo2rtc()}:${go2rtcState.modeOverride}`;
+    + `#${getLang()}:${ui.room}${ui.view}${ui.showAll}${ui.editMode}${ui.profileMenuOpen}${ui.seriesVer}:${spRev}:${homeCalendarState.loadedAt}:${homeCalendarState.rev}:${homeCalendarState.monthOffset}:${homeCalendarState.selectedDateKey}:${CONFIG.calendarHomeStyle}:${CONFIG.calendarPageStyle}${weatherForecastState.loadedAt}${ui.unlockArmedUntil > Date.now()}:${canUseGo2rtc()}:${go2rtcState.modeOverride}`;
   if (force || sig !== lastSig) { lastSig = sig; render(); }
   if (typeof MediaHubWidget !== 'undefined') MediaHubWidget.updateAll();
 }
 
 function runtimeTick() {
-  document.querySelectorAll('.rt').forEach(el => { el.textContent = fmtDur(Date.now() - +el.dataset.since); });
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (typeof isScreensaverActive !== 'undefined' && isScreensaverActive) return;
+  const nowMs = Date.now();
+  document.querySelectorAll('.rt').forEach(el => { el.textContent = fmtDur(nowMs - +el.dataset.since); });
 
   document.querySelectorAll('.f1-timer').forEach(el => {
-    const diff = +el.dataset.target - Date.now();
+    const diff = +el.dataset.target - nowMs;
     if (diff <= 0) { el.textContent = t('sports.live'); return; }
     const d = Math.floor(diff / 86400000);
     const h = Math.floor((diff % 86400000) / 3600000);
@@ -686,13 +745,13 @@ function runtimeTick() {
   });
 
   if (CONFIG.showDateTime) {
-    const now = new Date();
-    const dtOpts = { timeZone: CONFIG.dateTimeTimeZone || 'Europe/Berlin' };
+    const now = new Date(nowMs);
+    const tz = CONFIG.dateTimeTimeZone || 'Europe/Berlin';
     const loc = getLang() === 'en' ? 'en-US' : (CONFIG.dateTimeLocale || 'de-DE');
     const dEl = document.getElementById('hub-date');
     const tEl = document.getElementById('hub-time');
-    if (dEl) dEl.textContent = now.toLocaleDateString(loc, { ...dtOpts, weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
-    if (tEl) tEl.textContent = now.toLocaleTimeString(loc, { ...dtOpts, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    if (dEl) dEl.textContent = fmtDT(now, loc, { timeZone: tz, weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
+    if (tEl) tEl.textContent = fmtDT(now, loc, { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 }
 
@@ -736,6 +795,11 @@ document.addEventListener('input', ev => {
   if (!el || !el.dataset || !el.dataset.act) return;
   const act = el.dataset.act;
 
+  if (el.dataset && el.dataset.kind === 'num') {
+    const lab = document.querySelector(`.sv[data-v="${el.dataset.ent}"]`);
+    if (lab) lab.textContent = `${fmt(parseFloat(el.value), 2)} ${el.dataset.unit || ''}`;
+    return;
+  }
   if (act === 'ddLightBri') {
     const v = parseInt(el.value, 10) || 0;
     const lbl = document.getElementById('dd-bri-lbl');
@@ -900,7 +964,7 @@ document.addEventListener('click', ev => {
     tick(true);
   }
   const el = ev.target.closest('[data-act]'); if (!el) return;
-  const act = el.dataset.act, c = activeClimate(), cs = S(c.entity);
+  const act = el.dataset.act;
   if (act === 'toggleProfileMenu') {
     ui.profileMenuOpen = !ui.profileMenuOpen;
     tick(true);
@@ -936,7 +1000,8 @@ document.addEventListener('click', ev => {
     return;
   }
   if (act === 'cfgOpenTab') {
-    openCfgEditor(el.dataset.tab || 'allgemein', el.dataset.subtab || null);
+    const tab = el.dataset.tab || 'allgemein', sub = el.dataset.subtab || null;
+    ensureEditorLoaded().then(() => openCfgEditor(tab, sub)).catch(() => toast('Konfigurator konnte nicht geladen werden'));
     return;
   }
   if (act === 'qeDashCols') {
@@ -1464,9 +1529,12 @@ document.addEventListener('click', ev => {
   }
 
   /* ---------- KONFIGURATOR-AKTIONEN ---------- */
-  if (act === 'cfgOpen') { openCfgEditor(); return; }
-    if (act === 'cfgSetDefaultPanel') { setHubAsDefaultPanel(); return; }
-  if (act === 'cfgClose') { document.getElementById('cfgmodal').classList.remove('show'); return; }
+  if (act === 'cfgOpen') {
+    ensureEditorLoaded().then(() => openCfgEditor()).catch(() => toast('Konfigurator konnte nicht geladen werden'));
+    return;
+  }
+  if (act === 'cfgSetDefaultPanel') { setHubAsDefaultPanel(); return; }
+  if (act === 'cfgClose') { closeCfgModalAndFree(); return; }
   if (act === 'cfgtab') { cfgTab = el.dataset.tab; renderCfgModal(false); return; }
   if (act === 'cfgDevTab') { cfgDevSubTab = el.dataset.id; renderCfgModal(false); return; }
   if (act === 'cfgMoveDevTab') { moveItem(cfgDraft.deviceTabs, +el.dataset.i, +el.dataset.dir); renderCfgModal(true); return; }
@@ -1599,8 +1667,9 @@ document.addEventListener('click', ev => {
     return;
   }
   if (act === 'cfgSave') {
-    document.getElementById('cfgmodal').classList.remove('show');
-    saveConfigToServer(cfgDraft);
+    const draftToSave = cfgDraft;
+    closeCfgModalAndFree();
+    if (draftToSave) saveConfigToServer(draftToSave);
     return;
   }
 
@@ -1979,7 +2048,21 @@ document.addEventListener('click', ev => {
   if (act === 'cfgMhMoveRadioFav') { if (cfgDraft.mediaHub) { moveItem(cfgDraft.mediaHub.radioFavorites, +el.dataset.i, +el.dataset.dir); renderCfgModal(true); } return; }
 
   if (act === 'cfgAutoDiscover') { autoDiscoverFromHA(); return; }
-  if (act === 'cfgLoadTimoPreset') { cfgDraft = ensureConfigDefaults(JSON.parse(JSON.stringify(TIMO_PRESET_CONFIG))); renderCfgModal(false); toast('Timo-Preset in den Editor geladen'); return; }
+  if (act === 'cfgLoadTimoPreset') {
+    (async () => {
+      try {
+        const preset = (typeof TIMO_PRESET_CONFIG !== 'undefined')
+          ? JSON.parse(JSON.stringify(TIMO_PRESET_CONFIG))
+          : await fetch(`timo_preset.json?v=${encodeURIComponent(VERSION)}`).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+        cfgDraft = ensureConfigDefaults(preset);
+        renderCfgModal(false);
+        toast('Timo-Preset in den Editor geladen');
+      } catch (e) {
+        toast('Preset konnte nicht geladen werden');
+      }
+    })();
+    return;
+  }
   if (act === 'cfgLoadEmpty') { cfgDraft = ensureConfigDefaults(JSON.parse(JSON.stringify(EMPTY_CONFIG))); renderCfgModal(false); toast('Leeres Gerüst geladen'); return; }
   if (act === 'cfgApplyJson') {
     try { cfgDraft = ensureConfigDefaults(JSON.parse(document.getElementById('cfg-json-area').value)); renderCfgModal(true); toast('JSON übernommen'); }
@@ -2184,6 +2267,7 @@ document.addEventListener('click', ev => {
       localStorage.setItem('hub_view', ui.view);
       tick(true);
       if (ui.view.startsWith('page:')) refreshCustomPageSeries();
+      else if (ui.view === 'klima') refreshSeries();
     }
     return;
   }
@@ -2496,15 +2580,36 @@ window.closeBellPopup = function() {
 let idleTimer = null;
 let idleReturnTimer = null;
 let isScreensaverActive = false;
+let _lastIdleResetAt = 0;
+let _lastSsSig = '';
 
-function resetIdleTimer() {
+function setPowerFlowAnimationsPaused(paused) {
+  try {
+    document.querySelectorAll('.pf-card svg, svg.pf-svg').forEach(svg => {
+      if (paused && typeof svg.pauseAnimations === 'function') svg.pauseAnimations();
+      else if (!paused && typeof svg.unpauseAnimations === 'function') svg.unpauseAnimations();
+    });
+  } catch (e) {}
+}
+
+function resetIdleTimer(ev) {
+  const now = Date.now();
+  if (!isScreensaverActive && ev && ev.type === 'pointermove' && now - _lastIdleResetAt < 1000) {
+    return;
+  }
+  _lastIdleResetAt = now;
+
   if (isScreensaverActive) {
     isScreensaverActive = false;
+    _lastSsSig = '';
     const ssEl = document.getElementById('screensaver');
     if (ssEl) {
       ssEl.style.opacity = '0';
-      setTimeout(() => ssEl.style.display = 'none', 500);
+      setTimeout(() => { if (!isScreensaverActive) ssEl.style.display = 'none'; }, 500);
     }
+    setPowerFlowAnimationsPaused(false);
+    if (ui.view === 'kameras' && typeof initCamObserver === 'function') initCamObserver();
+    tick(true);
   }
   
   if (idleTimer) clearTimeout(idleTimer);
@@ -2531,6 +2636,10 @@ function resetIdleTimer() {
 function activateScreensaver() {
   if (ui.editMode || sm.open) return;
   isScreensaverActive = true;
+  _lastSsSig = '';
+  if (typeof dropHeroMedia === 'function') dropHeroMedia();
+  if (typeof teardownCamObserver === 'function') teardownCamObserver();
+  setPowerFlowAnimationsPaused(true);
   let ssEl = document.getElementById('screensaver');
   if (!ssEl) {
     ssEl = document.createElement('div');
@@ -2541,7 +2650,7 @@ function activateScreensaver() {
   updateScreensaverContent();
   ssEl.style.display = 'flex';
   // Kurzer Timeout für CSS Transition
-  setTimeout(() => ssEl.style.opacity = '1', 10);
+  setTimeout(() => { if (isScreensaverActive) ssEl.style.opacity = '1'; }, 10);
 }
 
 function updateScreensaverContent() {
@@ -2550,8 +2659,8 @@ function updateScreensaverContent() {
   if (!ssEl) return;
   
   const now = new Date();
-  const timeStr = now.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
-  const dateStr = now.toLocaleDateString(getLocale(), { weekday: 'long', day: '2-digit', month: 'long' });
+  const timeStr = fmtDT(now, getLocale(), { hour: '2-digit', minute: '2-digit' });
+  const dateStr = fmtDT(now, getLocale(), { weekday: 'long', day: '2-digit', month: 'long' });
   
   let wIcon = '🌤️';
   let tempStr = '–';
@@ -2568,20 +2677,21 @@ function updateScreensaverContent() {
     }
   }
   
-  let alertsHtml = '';
   const openInfo = getOpenWindowsAndDoors(CONFIG.ventilation?.openWarnMinutes || 10);
-  if (openInfo.openItems.length) {
-    alertsHtml = `<div class="ss-alerts"><div class="ss-alert warn">⚠️ ${t('status.windows_open', { n: openInfo.openItems.length })}</div></div>`;
-  }
-  
-  const pwrFlowHtml = ''; // Platzhalter für weitere Mini-Graphen falls gewünscht
+  const openCount = openInfo.openItems.length;
+  const sig = `${timeStr}|${dateStr}|${wIcon}|${tempStr}|${openCount}`;
+  if (sig === _lastSsSig) return;
+  _lastSsSig = sig;
+
+  const alertsHtml = openCount
+    ? `<div class="ss-alerts"><div class="ss-alert warn">⚠️ ${t('status.windows_open', { n: openCount })}</div></div>`
+    : '';
   
   ssEl.innerHTML = `
     <div class="ss-clock">${timeStr}</div>
     <div class="ss-date">${dateStr}</div>
     <div class="ss-weather">${wIcon} ${tempStr}</div>
     ${alertsHtml}
-    ${pwrFlowHtml}
   `;
 }
 
@@ -2613,17 +2723,22 @@ function updateScreensaverContent() {
   setInterval(tick, 1500);
   setInterval(updatePFC, 1500);
   setInterval(() => {
-    runtimeTick();
     checkBellPopupTrigger();
+    if (document.hidden) return;
     if (isScreensaverActive) updateScreensaverContent();
+    else runtimeTick();
   }, 1000);
-  setInterval(refreshSeries, 5 * 60 * 1000);
-  setInterval(refreshMetricCompare, 60 * 1000);
-  setInterval(() => refreshWeatherForecast(true), 30 * 60 * 1000);
-  setInterval(() => { if (typeof refreshAllSportsHubs === 'function') refreshAllSportsHubs(false); }, 2 * 60 * 1000);
-  setInterval(checkRemoteConfigUpdate, 12 * 1000);
+  setInterval(() => { if (!document.hidden && !isScreensaverActive) refreshSeries(); }, 5 * 60 * 1000);
+  setInterval(() => { if (!document.hidden && !isScreensaverActive) refreshMetricCompare(); }, 60 * 1000);
+  setInterval(() => { if (!document.hidden && !isScreensaverActive) refreshWeatherForecast(true); }, 30 * 60 * 1000);
+  setInterval(() => { if (!document.hidden && !isScreensaverActive && typeof refreshAllSportsHubs === 'function') refreshAllSportsHubs(false); }, 2 * 60 * 1000);
+  setInterval(checkRemoteConfigUpdate, 120 * 1000);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) checkRemoteConfigUpdate();
+    setPowerFlowAnimationsPaused(document.hidden || isScreensaverActive);
+    if (!document.hidden) {
+      checkRemoteConfigUpdate();
+      if (!isScreensaverActive) tick(true);
+    }
   });
-  window.addEventListener('focus', () => checkRemoteConfigUpdate());
+  window.addEventListener('focus', () => { if (!document.hidden) checkRemoteConfigUpdate(); });
 })();
