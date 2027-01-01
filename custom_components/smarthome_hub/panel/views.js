@@ -1175,6 +1175,275 @@ function getCoreNav() {
   return pages;
 }
 
+function _hpRoomIcon(roomObj) {
+  if (roomObj && roomObj.icon && ICONS[roomObj.icon]) return roomObj.icon;
+  const n = String((roomObj && roomObj.name) || '').toLowerCase();
+  if (/wohn|living/.test(n)) return 'sofa';
+  if (/k[üu]ch|kuech|kitchen/.test(n)) return 'fire';
+  if (/bad|bath|wc/.test(n)) return 'shower';
+  if (/schlaf|bed/.test(n)) return 'bed';
+  if (/garten|garden|terrass|balkon|patio/.test(n)) return 'leaf';
+  if (/b[üu]ro|buero|office|arbeit/.test(n)) return 'tv';
+  if (/flur|eingang|hall|diele/.test(n)) return 'door';
+  if (/kind|ella|lia|lilly|mila/.test(n)) return 'teddy';
+  return 'home';
+}
+
+function _hpMatchesRoom(item, rLow) {
+  if (!item || !rLow) return false;
+  const locs = normalizeItemShowOn(item, 'Home').map(x => String(x).toLowerCase());
+  if (locs.includes(rLow) || locs.includes('room:' + rLow)) return true;
+  if (item.room && String(item.room).toLowerCase() === rLow) return true;
+  return false;
+}
+
+function getRoomBentoData(roomObj, roomIdx = 0) {
+  const rName = (roomObj && roomObj.name) || '';
+  const rLow = rName.toLowerCase();
+
+  // Lights: matching CONFIG.lights group or explicit showOn + light devices
+  const lightEntSet = new Set();
+  (CONFIG.lights || []).forEach(g => {
+    if (!g) return;
+    const gLow = String(g.name || '').toLowerCase();
+    const matchName = gLow && (gLow === rLow || (gLow === 'living' && rLow.includes('wohn')));
+    if (matchName || _hpMatchesRoom(g, rLow)) {
+      (g.entities || []).forEach(e => { if (e) lightEntSet.add(e); });
+    }
+  });
+  const devEntSet = new Set();
+  (CONFIG.devices || []).forEach(d => {
+    if (!d || !d.entity) return;
+    if (!_hpMatchesRoom(d, rLow)) return;
+    const dm = dom(d.entity);
+    if (dm === 'light') lightEntSet.add(d.entity);
+    else if (dm !== 'cover' && dm !== 'camera') devEntSet.add(d.entity);
+  });
+
+  const lightEntities = [...lightEntSet];
+  const lightStates = lightEntities.map(e => {
+    const s = S(e);
+    return !!(s && s.state === 'on');
+  });
+  const lightsOn = lightStates.filter(Boolean).length;
+
+  const devEntities = [...devEntSet];
+  let devsOn = 0;
+  devEntities.forEach(e => {
+    const di = devInfo({ entity: e });
+    if (di.on) devsOn++;
+  });
+
+  // Covers matching room
+  const coverEntities = [];
+  let coversOpen = 0;
+  let coverPosSum = 0;
+  let coverPosCount = 0;
+  (CONFIG.covers || []).forEach(c => {
+    if (!c || !c.entity) return;
+    const cLow = String(c.name || '').toLowerCase();
+    if (!_hpMatchesRoom(c, rLow) && !(rLow.length >= 3 && cLow.includes(rLow))) return;
+    coverEntities.push(c.entity);
+    const s = S(c.entity);
+    const pos = s && s.attributes && s.attributes.current_position != null ? Number(s.attributes.current_position) : null;
+    const isOpen = pos != null ? pos > 0 : !!(s && s.state !== 'closed' && s.state !== 'unavailable' && s.state !== 'unknown');
+    if (isOpen) coversOpen++;
+    if (Number.isFinite(pos)) { coverPosSum += pos; coverPosCount++; }
+    else { coverPosSum += isOpen ? 100 : 0; coverPosCount++; }
+  });
+
+  // Climate / temperature
+  let temp = null, hvacAction = '', climateEntity = (roomObj && roomObj.climate) || '';
+  if (climateEntity) {
+    const cs = S(climateEntity);
+    if (cs && cs.attributes) {
+      if (cs.attributes.current_temperature != null) temp = Number(cs.attributes.current_temperature);
+      else if (cs.attributes.temperature != null) temp = Number(cs.attributes.temperature);
+      hvacAction = cs.attributes.hvac_action || '';
+    }
+  }
+  if (temp == null) {
+    const cr = (CONFIG.climateRooms || []).find(x => x && x.name && x.name.toLowerCase() === rLow);
+    if (cr) {
+      if (!climateEntity && cr.devices && cr.devices[0]) climateEntity = cr.devices[0].entity || '';
+      const tSens = (cr.sensors || []).find(x => /°/.test(x.unit || '') || /temp/i.test(x.entity || ''));
+      if (tSens) {
+        const ts = S(tSens.entity);
+        const rv = ts ? (tSens.attr ? ts.attributes?.[tSens.attr] : ts.state) : null;
+        const n = rv != null ? parseFloat(rv) : NaN;
+        if (Number.isFinite(n)) temp = n;
+      }
+    }
+  }
+  if (temp == null && roomObj && Array.isArray(roomObj.chips)) {
+    const tChip = roomObj.chips.find(c => c && c.entity && (/°/.test(c.unit || '') || c.icon === 'thermo'));
+    if (tChip) {
+      const ts = S(tChip.entity);
+      const rv = ts ? (tChip.attr ? ts.attributes?.[tChip.attr] : ts.state) : null;
+      const n = rv != null ? parseFloat(rv) : NaN;
+      if (Number.isFinite(n)) temp = n;
+    }
+  }
+
+  return {
+    idx: roomIdx,
+    name: rName,
+    icon: _hpRoomIcon(roomObj),
+    lightEntities,
+    lightStates,
+    lightsOn,
+    lightsTotal: lightEntities.length,
+    devEntities,
+    devsOn,
+    devsTotal: devEntities.length,
+    coverEntities,
+    coversOpen,
+    coversTotal: coverEntities.length,
+    avgCoverPos: coverPosCount ? Math.round(coverPosSum / coverPosCount) : null,
+    temp,
+    hvacAction,
+    climateEntity,
+    isActive: lightsOn > 0 || devsOn > 0
+  };
+}
+
+function roomsBentoCard(customTitle = null) {
+  const rooms = CONFIG.rooms && CONFIG.rooms.length ? CONFIG.rooms : [];
+  if (!rooms.length) return '';
+  const list = rooms.length > 1
+    ? rooms.map((r, idx) => ({ r, idx })).filter(({ idx }) => idx > 0)
+    : [{ r: rooms[0], idx: 0 }];
+  if (!list.length) return '';
+
+  const tiles = list.map(({ r, idx }) => {
+    const d = getRoomBentoData(r, idx);
+    const metaParts = [];
+    if (d.coversTotal > 0) {
+      const cTxt = d.avgCoverPos != null ? (d.avgCoverPos === 0 ? tr('Zu', 'Closed') : `${d.avgCoverPos}%`) : (d.coversOpen ? `${d.coversOpen}` : tr('Zu', 'Closed'));
+      metaParts.push(`<span class="hp-rm-chip ${d.coversOpen ? 'cool' : ''}">${ic('blinds', 12)}${esc(cTxt)}</span>`);
+    }
+    if (d.temp != null) {
+      const tCls = d.hvacAction === 'heating' ? 'warn' : d.hvacAction === 'cooling' ? 'cool' : '';
+      const tAct = d.climateEntity ? `data-act="devDetail" data-e="${esc(d.climateEntity)}" data-name="${esc(d.name)}"` : '';
+      metaParts.push(`<span class="hp-rm-chip ${tCls}" ${tAct}>${d.hvacAction === 'heating' ? ic('fire', 11) : ''}${fmt(d.temp, 1)}°</span>`);
+    }
+
+    let statusTxt = t('hp.all_off');
+    if (d.lightsTotal > 0 && d.lightsOn > 0) statusTxt = t('hp.lights_on_short', { on: d.lightsOn, total: d.lightsTotal });
+    else if (d.devsOn > 0) statusTxt = t('hp.active_count', { n: d.devsOn });
+    else if (d.lightsTotal === 0 && d.devsTotal === 0) statusTxt = t('hp.no_lights');
+
+    const dashCount = Math.min(6, Math.max(1, d.lightsTotal || d.devsTotal || 1));
+    const dashStates = d.lightsTotal > 0 ? d.lightStates : (d.devsTotal > 0 ? Array.from({ length: dashCount }, (_, k) => k < d.devsOn) : [false]);
+    const dashes = Array.from({ length: dashCount }, (_, k) => `<i class="${dashStates[k] ? 'on' : ''}"></i>`).join('');
+
+    const quickBtns = [];
+    if (d.coversTotal > 0) {
+      quickBtns.push(`<button type="button" class="hp-room-act ${d.coversOpen ? 'on-cool' : ''}" data-act="hpRoomToggleCovers" data-i="${idx}" title="${esc(t('dev.covers_title'))}">${ic('blinds', 14)}</button>`);
+    }
+    if (d.lightsTotal > 0 || d.devsTotal > 0) {
+      quickBtns.push(`<button type="button" class="hp-room-act ${d.isActive ? 'on' : ''}" data-act="hpRoomToggleLights" data-i="${idx}" title="${esc(t('lights.title'))}">${ic(d.lightsTotal > 0 ? 'bulb' : 'plug', 14)}</button>`);
+    }
+
+    return `<div class="hp-room-tile ${d.isActive ? 'active' : ''} ${idx === ui.room ? 'selected' : ''}" data-act="room" data-i="${idx}">
+      <div class="hp-room-top">
+        <span class="hp-room-ico">${ic(d.icon, 18)}</span>
+        <div class="hp-room-meta">${metaParts.join('')}</div>
+      </div>
+      <div class="hp-room-body">
+        <b class="hp-room-name">${esc(d.name)}</b>
+        <small class="hp-room-status">${esc(statusTxt)}</small>
+        <div class="hp-dashes">${dashes}</div>
+      </div>
+      ${quickBtns.length ? `<div class="hp-room-acts">${quickBtns.join('')}</div>` : ''}
+    </div>`;
+  }).join('');
+
+  return `<section class="card hp-rooms-section">
+    <div class="ch hp-sec-hdr">
+      <b>${esc(customTitle || t('hp.rooms'))}</b>
+      <span class="hp-count-badge">${list.length}</span>
+    </div>
+    <div class="hp-rooms-grid">${tiles}</div>
+  </section>`;
+}
+
+function hauspanelTopHeader() {
+  const rooms = CONFIG.rooms && CONFIG.rooms.length ? CONFIG.rooms : [{ name: 'Home' }];
+  const curRoom = rooms[ui.room] || rooms[0];
+  const isHome = ui.room === 0;
+  const titleTxt = isHome ? (CONFIG.title || 'Home') : curRoom.name;
+
+  // Global status pills
+  const allLightEnts = new Set();
+  (CONFIG.lights || []).forEach(g => (g.entities || []).forEach(e => { if (e) allLightEnts.add(e); }));
+  (CONFIG.devices || []).forEach(d => { if (d && d.entity && dom(d.entity) === 'light') allLightEnts.add(d.entity); });
+  let lightsOn = 0;
+  allLightEnts.forEach(e => { const s = S(e); if (s && s.state === 'on') lightsOn++; });
+
+  let heatingCount = 0;
+  const tempVals = [];
+  (CONFIG.climateRooms || []).forEach(cr => {
+    (cr.devices || []).forEach(d => {
+      const s = S(d.entity);
+      if (s && s.attributes && s.attributes.hvac_action === 'heating') heatingCount++;
+    });
+    const ts = (cr.sensors || []).find(x => /°/.test(x.unit || '') || /temp/i.test(x.entity || ''));
+    if (ts) {
+      const s = S(ts.entity);
+      const n = s ? parseFloat(ts.attr ? s.attributes?.[ts.attr] : s.state) : NaN;
+      if (Number.isFinite(n)) tempVals.push(n);
+    }
+  });
+  const avgTemp = tempVals.length ? (tempVals.reduce((a, b) => a + b, 0) / tempVals.length) : null;
+  const climTxt = heatingCount > 0
+    ? `${heatingCount} ${t('state.heating')}`
+    : (avgTemp != null ? `Ø ${fmt(avgTemp, 1)}°C` : t('hvac.off'));
+
+  const covers = CONFIG.covers || [];
+  let coversOpen = 0;
+  covers.forEach(c => { if (c && c.entity && devInfo(c).on) coversOpen++; });
+
+  const sec = CONFIG.security || {};
+  const openW = (sec.windows || []).filter(w => { const s = S(w); return s && (s.state === 'on' || s.state === 'open'); }).length;
+  const unlockedLocks = getLocksList(sec).filter(l => { const s = S(l.entity); return s && s.state !== 'locked'; }).length;
+  const secIssues = openW + unlockedLocks;
+
+  const todayKey = toLocalDateKey(new Date());
+  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+  const todayMs = todayStart.getTime();
+  const todayEvents = (homeCalendarState.family || []).filter(ev => isEventOnDay(ev, todayMs, todayMs + 86400000)).length;
+
+  const statusPills = [
+    `<div class="hp-status-pill ${lightsOn ? 'on-acc' : ''}"><span class="hp-sp-ico acc">${ic('bulb', 15)}</span><span><b>${esc(t('lights.title'))}</b><small>${esc(lightsOn ? `${lightsOn} ${tr('an', 'on')}` : t('hp.all_off'))}</small></span></div>`,
+    `<button type="button" class="hp-status-pill ${heatingCount ? 'on-warn' : ''}" data-act="nav" data-view="klima"><span class="hp-sp-ico warn">${ic('thermo', 15)}</span><span><b>${esc(t('nav.klima'))}</b><small>${esc(climTxt)}</small></span></button>`,
+    covers.length ? `<div class="hp-status-pill ${coversOpen ? 'on-cool' : ''}"><span class="hp-sp-ico cool">${ic('blinds', 15)}</span><span><b>${esc(t('dev.covers_title'))}</b><small>${esc(coversOpen ? t('hp.covers_open_short', { on: coversOpen, total: covers.length }) : t('hp.all_closed'))}</small></span></div>` : '',
+    `<button type="button" class="hp-status-pill ${secIssues ? 'on-warn' : 'on-ok'}" data-act="nav" data-view="kameras"><span class="hp-sp-ico ${secIssues ? 'warn' : 'ok'}">${ic('shield', 15)}</span><span><b>${esc(t('hp.security'))}</b><small>${esc(secIssues ? t('hero.open_count', { n: secIssues }) : t('hp.all_closed'))}</small></span></button>`,
+    `<div class="hp-status-pill"><span class="hp-sp-ico acc2">${ic('cal', 15)}</span><span><b>${esc(t('hp.today'))}</b><small>${esc(todayEvents === 0 ? t('cal.no_events') : todayEvents === 1 ? t('cal.single_event') : t('cal.events_count', { n: todayEvents }))}</small></span></div>`
+  ].filter(Boolean).join('');
+
+  return `<div class="hp-header">
+    <div class="hp-top-bar">
+      <div class="hp-top-title">
+        ${!isHome ? `<button type="button" class="pill hp-back-btn" data-act="hpBackHome">${esc(t('hp.back_home'))}</button>` : ''}
+        <h1>${esc(titleTxt)}</h1>
+      </div>
+      <div class="hp-top-actions">
+        <button type="button" class="hp-icon-circle ${ui.editMode ? 'on' : ''}" data-act="toggleEditMode" title="${esc(t('nav.quick_edit'))}">${ic('edit', 16)}</button>
+        <button type="button" class="hp-icon-circle ${CONFIG.kioskMode ? 'on' : ''}" data-act="toggleKiosk" title="${esc(t('nav.fullscreen'))}">${ic('expand', 16)}</button>
+        <button type="button" class="hp-icon-circle" data-act="cfgOpen" title="${esc(t('nav.configurator'))}">${ic('settings', 16)}</button>
+      </div>
+    </div>
+    <div class="hp-status-row">${statusPills}</div>
+  </div>`;
+}
+
+function hauspanelBottomDock() {
+  const nav = getCoreNav().slice(0, 6);
+  const btns = nav.map(n => `<button type="button" class="hp-dock-btn ${n.view === ui.view ? 'on' : ''}" data-act="nav" data-view="${esc(n.view)}">${ic(n.icon, 18)}<span>${esc(n.label)}</span></button>`).join('');
+  return `<nav class="hp-dock" aria-label="Navigation">${btns}</nav>`;
+}
+
 function sidebar() {
   const hs = getHass(), name = tDefault(CONFIG.userName) || (hs && hs.user && hs.user.name) || t('hero.guest');
   const mainItems = getCoreNav().map(n => `<button class="nav ${n.view === ui.view ? 'on' : ''}" data-act="nav" data-view="${esc(n.view)}">${ic(n.icon, 18)}${esc(n.label)}</button>`).join('');
@@ -1182,9 +1451,7 @@ function sidebar() {
     ? `<div class="nav-sep"></div>` + CONFIG.systemLinks.map(n => `<button class="nav" data-act="sysnav" data-path="${esc(n.path)}">${ic(n.icon, 18)}${esc(tDefault(n.label))}</button>`).join('')
     : '';
   const menuOpen = !!ui.profileMenuOpen;
-  return `<aside class="side"><div class="logo"><div class="lg">${ic('home', 20)}</div>${esc(CONFIG.title || 'Home')}</div><div class="sub">${esc(CONFIG.subtitle || 'Home Assistant')}</div>
-    ${mainItems}${sysItems}
-    <div class="me-wrap">
+  const profileWrap = `<div class="me-wrap">
       <div class="me-popover ${menuOpen ? 'open' : ''}" role="menu" aria-hidden="${menuOpen ? 'false' : 'true'}">
         <button type="button" class="me-pop-item ${ui.editMode ? 'on' : ''}" data-act="toggleEditMode">
           <span class="me-pop-ico">${ic('edit', 16)}</span>
@@ -1206,7 +1473,68 @@ function sidebar() {
         </div>
         <span class="me-chev" aria-hidden="true">${ic(menuOpen ? 'down' : 'up', 15)}</span>
       </button>
-    </div></aside>`;
+    </div>`;
+
+  if (typeof getEffectiveUiStyle === 'function' && getEffectiveUiStyle() === 'hauspanel') {
+    const now = new Date();
+    const tz = CONFIG.dateTimeTimeZone || 'Europe/Berlin';
+    const loc = getLang() === 'en' ? 'en-US' : (CONFIG.dateTimeLocale || 'de-DE');
+    const dateStr = fmtDT(now, loc, { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric' });
+    const timeStr = fmtDT(now, loc, { timeZone: tz, hour: '2-digit', minute: '2-digit' });
+
+    let weatherHtml = '';
+    const wCfg = CONFIG.weather || {};
+    if (wCfg.entity) {
+      const ws = S(wCfg.entity);
+      if (ws) {
+        const wSym = WEATHER_SYMBOLS[ws.state] || '🌤️';
+        const tVal = wCfg.tempEntity ? num(wCfg.tempEntity) : (ws.attributes && ws.attributes.temperature != null ? Number(ws.attributes.temperature) : null);
+        const cond = WEATHER_CONDITIONS_DE[ws.state] || ws.state;
+        const hum = ws.attributes && ws.attributes.humidity != null ? `${fmt(ws.attributes.humidity, 0)}%` : '';
+        weatherHtml = `<button type="button" class="hp-side-weather" data-act="wfcOpen">
+          <span class="hp-sw-ico">${wSym}</span>
+          <span class="hp-sw-temp">${tVal != null ? `${fmt(tVal, 0)}°` : '—'}</span>
+          <span class="hp-sw-meta"><b>${esc(cond)}</b>${hum ? `<small>${esc(t('weather.humidity'))}: ${esc(hum)}</small>` : ''}</span>
+        </button>`;
+      }
+    }
+
+    const locks = getLocksList(CONFIG.security || {});
+    const secTiles = locks.slice(0, 4).map(l => {
+      const lk = S(l.entity);
+      const locked = !lk || lk.state === 'locked';
+      const lName = tDefault(l.name || t('hero.door'));
+      return `<button type="button" class="hp-mini-tile ${locked ? 'ok' : 'warn'}" data-act="${locked ? 'unlockEntity' : 'lockEntity'}" data-e="${esc(l.entity)}" data-name="${esc(lName)}">
+        ${ic(locked ? 'lock' : 'unlock', 15)}
+        <b>${esc(lName)}</b>
+        <small>${esc(locked ? t('state.locked') : t('state.unlocked'))}</small>
+      </button>`;
+    }).join('');
+    const secHtml = secTiles ? `<div class="hp-side-sec"><div class="hp-side-lbl"><span>${esc(t('hp.security'))}</span></div><div class="hp-mini-grid">${secTiles}</div></div>` : '';
+
+    const routines = (CONFIG.routines || []).slice(0, 4);
+    const sceneTiles = routines.map(rt => `<button type="button" class="hp-mini-tile" data-act="routineClick" data-e="${esc(rt.entity)}" data-name="${esc(rt.name)}">
+      ${ic(rt.icon || 'scenes', 15)}
+      <b>${esc(rt.name)}</b>
+    </button>`).join('');
+    const scenesHtml = sceneTiles ? `<div class="hp-side-sec"><div class="hp-side-lbl"><span>${esc(t('hp.scenes'))}</span><span class="hp-count-badge">${routines.length}</span></div><div class="hp-mini-grid">${sceneTiles}</div></div>` : '';
+
+    return `<aside class="side hp-side">
+      <div class="hp-clock">
+        <div class="hp-clock-date" id="hp-side-date">${esc(dateStr)}</div>
+        <div class="hp-clock-time" id="hp-side-time">${esc(timeStr)}</div>
+      </div>
+      ${weatherHtml}
+      ${secHtml}
+      ${scenesHtml}
+      ${sysItems ? `<div class="hp-side-sys">${sysItems}</div>` : ''}
+      ${profileWrap}
+    </aside>`;
+  }
+
+  return `<aside class="side"><div class="logo"><div class="lg">${ic('home', 20)}</div>${esc(CONFIG.title || 'Home')}</div><div class="sub">${esc(CONFIG.subtitle || 'Home Assistant')}</div>
+    ${mainItems}${sysItems}
+    ${profileWrap}</aside>`;
 }
 
 const mtabs = () => `<div class="mtabs">${getCoreNav().map(n => `<button class="pill ${ui.view === n.view ? 'on' : ''}" data-act="nav" data-view="${esc(n.view)}">${esc(n.label)}</button>`).join('')}<button class="pill ${ui.editMode ? 'on' : ''}" data-act="toggleEditMode" title="Quick-Edit">✏️</button><button class="pill" data-act="cfgOpen">⚙️</button></div>`;

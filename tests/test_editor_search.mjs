@@ -203,16 +203,18 @@ const initPySrc = fs.readFileSync('custom_components/smarthome_hub/__init__.py',
 const gitignoreSrc = fs.readFileSync('.gitignore', 'utf8');
 
 // Version consistency across manifest.json, __init__.py, core.js, and index.html
-assert.equal(manifestObj.version, '3.8.0', 'manifest.json version must be 3.8.0');
-assert.match(initPySrc, /VERSION\s*=\s*"3\.8\.0"/, '__init__.py VERSION must be 3.8.0');
-assert.match(coreSrc, /const VERSION\s*=\s*'3\.8\.0'/, 'core.js VERSION must be 3.8.0');
-assert.doesNotMatch(indexSrc, /\?v=(3\.[34567]\.)/, 'index.html must not contain old version query params');
-const vMatches = indexSrc.match(/\?v=3\.8\.0/g) || [];
-assert.equal(vMatches.length, 11, 'All 11 eager assets in index.html must use ?v=3.8.0');
+assert.equal(manifestObj.version, '3.9.0', 'manifest.json version must be 3.9.0');
+assert.match(initPySrc, /VERSION\s*=\s*"3\.9\.0"/, '__init__.py VERSION must be 3.9.0');
+assert.match(coreSrc, /const VERSION\s*=\s*'3\.9\.0'/, 'core.js VERSION must be 3.9.0');
+assert.doesNotMatch(indexSrc, /\?v=(3\.[345678]\.)/, 'index.html must not contain old version query params');
+const vMatches = indexSrc.match(/\?v=3\.9\.0/g) || [];
+assert.equal(vMatches.length, 11, 'All 11 eager assets in index.html must use ?v=3.9.0');
 assert.doesNotMatch(indexSrc, /src="editor\.js/, 'editor.js must be lazy-loaded, not eager in index.html');
 assert.match(appSrc, /function ensureEditorLoaded\(/, 'app.js must provide ensureEditorLoaded()');
 assert.match(cssSrc, /html\.perf-mode\s+\.card/, 'style.css must define html.perf-mode rules');
 assert.match(cssSrc, /@media\s*\(prefers-reduced-motion:\s*reduce\)/, 'style.css must honor prefers-reduced-motion');
+assert.match(cssSrc, /html\.style-hauspanel\s+\.side\.hp-side/, 'style.css must define html.style-hauspanel sidebar rules');
+assert.match(cssSrc, /\.hp-room-tile\.active/, 'style.css must define .hp-room-tile.active rules');
 
 // Container-query & overflow invariants for side-by-side Calendar (Apple) and Rolläden cards
 assert.match(cssSrc, /\.cal-card\s*\{[^}]*container-type:\s*inline-size;[^}]*overflow:\s*hidden/s, '.cal-card must establish inline-size container and clip overflow');
@@ -606,4 +608,77 @@ mockStates['sensor.ep_test'] = { state: '0.25', attributes: { today: epPrices, r
 const epHtml = calSandbox.energyPricesCard(null, true);
 assert.ok(epHtml.includes('class="ep-bar"'), 'energyPricesCard must render bars for non-UTC timezone offsets');
 
-console.log('test_editor_search, v3.4.0, v3.5.0, v3.8.0 & i18n self-tests: ALL PASSED');
+// 9. v3.9.0 Self-Test: HausPanel UI Style (in User Colors) & Per-Room Bento Grid
+vm.runInContext('this.getEffectiveUiStyle = getEffectiveUiStyle; this.roomsBentoCard = roomsBentoCard; this.hauspanelTopHeader = hauspanelTopHeader; this.hauspanelBottomDock = hauspanelBottomDock; this.getRoomBentoData = getRoomBentoData;', calSandbox);
+assert.equal(calSandbox.ensureConfigDefaults({}).theme.uiStyle, 'classic', 'theme.uiStyle must default to classic');
+calSandbox.CONFIG.theme.uiStyle = 'classic';
+calSandbox.saveDeviceProfile({ uiStyleOverride: 'global' });
+assert.equal(calSandbox.getEffectiveUiStyle(), 'classic');
+assert.equal(calSandbox._testDocClasses.has('style-hauspanel'), false);
+
+calSandbox.CONFIG.theme.uiStyle = 'hauspanel';
+calSandbox.applyTheme();
+assert.equal(calSandbox.getEffectiveUiStyle(), 'hauspanel');
+assert.equal(calSandbox._testDocClasses.has('style-hauspanel'), true, 'applyTheme must add html.style-hauspanel');
+
+calSandbox.saveDeviceProfile({ uiStyleOverride: 'classic' });
+assert.equal(calSandbox.getEffectiveUiStyle(), 'classic', 'device override classic must beat global hauspanel');
+assert.equal(calSandbox._testDocClasses.has('style-hauspanel'), false);
+
+calSandbox.saveDeviceProfile({ uiStyleOverride: 'hauspanel' });
+assert.equal(calSandbox.getEffectiveUiStyle(), 'hauspanel', 'device override hauspanel must activate style');
+assert.equal(calSandbox._testDocClasses.has('style-hauspanel'), true);
+
+calSandbox.CONFIG.rooms = [
+  { name: 'Home' },
+  { name: 'Wohnzimmer', climate: 'climate.wz' },
+  { name: 'Küche' }
+];
+calSandbox.CONFIG.lights = [
+  { name: 'Wohnzimmer', entities: ['light.wz_1', 'light.wz_2'], showOn: ['Wohnzimmer'] }
+];
+calSandbox.CONFIG.covers = [
+  { name: 'Rolladen Wohnzimmer', entity: 'cover.wz', showOn: ['Wohnzimmer'] }
+];
+calSandbox.CONFIG.routines = [
+  { name: 'Abend', entity: 'scene.abend', icon: 'moon' }
+];
+mockStates['light.wz_1'] = { state: 'on', attributes: {} };
+mockStates['light.wz_2'] = { state: 'off', attributes: {} };
+mockStates['cover.wz'] = { state: 'open', attributes: { current_position: 70 } };
+mockStates['climate.wz'] = { state: 'heat', attributes: { current_temperature: 21.5, hvac_action: 'heating' } };
+
+const bd = calSandbox.getRoomBentoData(calSandbox.CONFIG.rooms[1], 1);
+assert.equal(bd.lightsOn, 1);
+assert.equal(bd.lightsTotal, 2);
+assert.equal(bd.coversOpen, 1);
+assert.equal(bd.avgCoverPos, 70);
+assert.equal(bd.temp, 21.5);
+assert.equal(bd.isActive, true);
+
+for (const lang of ['de', 'en']) {
+  calSandbox.CONFIG.language = lang;
+  const rbHtml = calSandbox.roomsBentoCard();
+  assert.ok(rbHtml.includes('hp-room-tile active'), `roomsBentoCard (${lang}) must render active room tile`);
+  assert.ok(rbHtml.includes('hpRoomToggleLights') && rbHtml.includes('hpRoomToggleCovers'), `roomsBentoCard (${lang}) must render quick toggle buttons`);
+  assert.ok(rbHtml.includes('21'), `roomsBentoCard (${lang}) must show live room temp`);
+  assert.ok(!rbHtml.includes('undefined'), `roomsBentoCard (${lang}) must not contain undefined`);
+
+  const hpTop = calSandbox.hauspanelTopHeader();
+  assert.ok(hpTop.includes('hp-status-pill'), `hauspanelTopHeader (${lang}) must render status pills`);
+  assert.ok(!hpTop.includes('undefined'), `hauspanelTopHeader (${lang}) must not contain undefined`);
+
+  const hpDock = calSandbox.hauspanelBottomDock();
+  assert.ok(hpDock.includes('hp-dock-btn'), `hauspanelBottomDock (${lang}) must render dock buttons`);
+  assert.ok(!hpDock.includes('undefined'), `hauspanelBottomDock (${lang}) must not contain undefined`);
+
+  const hpSide = calSandbox.sidebar();
+  assert.ok(hpSide.includes('hp-side') && hpSide.includes('hp-clock-time') && hpSide.includes('Abend'), `sidebar (${lang}) in hauspanel mode must render clock & scenes`);
+  assert.ok(!hpSide.includes('undefined'), `sidebar (${lang}) in hauspanel mode must not contain undefined`);
+}
+
+calSandbox.CONFIG.language = 'de';
+calSandbox.CONFIG.theme.uiStyle = 'classic';
+calSandbox.saveDeviceProfile({ uiStyleOverride: 'global' });
+
+console.log('test_editor_search, v3.4.0, v3.5.0, v3.8.0, v3.9.0 & i18n self-tests: ALL PASSED');

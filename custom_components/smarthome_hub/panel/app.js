@@ -8,6 +8,7 @@ let lastRenderedView = null;
 
 const DASH_CARD_EDITOR_TAB = {
   alerts: 'kameras',
+  rooms_bento: 'raeume',
   hero: 'raeume',
   presence: 'allgemein',
   quick_routines: 'allgemein',
@@ -47,6 +48,7 @@ function renderDashCardHtml(id, item = null) {
   }
   switch (id) {
     case 'alerts': return conditionalAlertsCard();
+    case 'rooms_bento': return roomsBentoCard();
     case 'presence': return presenceCard(true);
     case 'quick_routines': return routinesCard();
     case 'devices': return devicesCard(null, 'Geräteübersicht', 'geraete');
@@ -161,6 +163,7 @@ function render() {
         <div id="side-wrap" style="display:contents">${sidebar()}</div>
         <main class="main" id="dash-root">
           <div id="mtabs-slot"></div>
+          <div id="hp-top-slot"></div>
           <div id="dash-qe-toolbar"></div>
           <div id="dash-full-top" class="col" style="margin-bottom:16px;display:none"></div>
           <div class="grid" id="dash-grid"></div>
@@ -175,6 +178,7 @@ function render() {
             </div>
           </div>
         </main>
+        <div id="hp-dock-slot" style="display:contents"></div>
         ${DEMO ? '<div class="demo">DEMO-MODUS – keine Verbindung zu Home Assistant</div>' : ''}`;
     } else {
       const sideWrap = document.getElementById('side-wrap');
@@ -182,6 +186,15 @@ function render() {
       if (sideWrap && sideWrap._lastHtml !== nextSide) {
         sideWrap._lastHtml = nextSide;
         sideWrap.innerHTML = nextSide;
+      }
+    }
+
+    const hpTopEl = document.getElementById('hp-top-slot');
+    if (hpTopEl) {
+      const nextHpTop = (typeof getEffectiveUiStyle === 'function' && getEffectiveUiStyle() === 'hauspanel') ? hauspanelTopHeader() : '';
+      if (hpTopEl._lastHtml !== nextHpTop) {
+        hpTopEl._lastHtml = nextHpTop;
+        hpTopEl.innerHTML = nextHpTop;
       }
     }
 
@@ -286,6 +299,7 @@ function render() {
     const grid12Items = [];
     let heroVisible = false;
     let heroTargetKey = null;
+    let roomsBentoShown = false;
 
     layout.forEach((item, idx) => {
       if (!item || !item.id) return;
@@ -293,6 +307,7 @@ function render() {
       if (!inScope && !ui.editMode) return;
       const isShown = item.show !== false;
       if (!isShown && !ui.editMode) return;
+      if (item.id === 'rooms_bento') roomsBentoShown = true;
 
       let targetCol = item.col === 'full' ? 'full' : (parseInt(item.col, 10) || 1);
       if (targetCol !== 'full') targetCol = clamp(targetCol, 1, numCols);
@@ -356,6 +371,17 @@ function render() {
         if (isGrid12) grid12Items.push(html); else buckets[targetCol].push(html);
       }
     });
+
+    // In HausPanel style on Home, show per-room Bento overview automatically unless explicitly scoped to 'none'
+    const hpActive = typeof getEffectiveUiStyle === 'function' && getEffectiveUiStyle() === 'hauspanel';
+    const rbItem = layout.find(x => x && x.id === 'rooms_bento');
+    if (hpActive && isHome && !roomsBentoShown && (!rbItem || rbItem.scope !== 'none')) {
+      const rbHtml = roomsBentoCard();
+      if (rbHtml) {
+        if (isGrid12) grid12Items.unshift(`<div class="qe-wrap" style="grid-column: span 12;">${rbHtml}</div>`);
+        else buckets.full.unshift(`<div class="qe-wrap w-100">${rbHtml}</div>`);
+      }
+    }
 
     // Falls Hero ausgeblendet ist, in hero-parking parken, bevor die Spalten geleert werden
     if (heroTargetKey === null && heroWrap && heroParking && !heroParking.contains(heroWrap)) {
@@ -471,7 +497,7 @@ function render() {
       dropHeroMedia();
     }
   } else if (ui.view === 'kameras') {
-    const camSig = `${getLang()}|${canUseGo2rtc()}|${go2rtcState.modeOverride}|${CONFIG.go2rtcHost || ''}|${CONFIG.camCols || 'auto'}|${ui.editMode}|${JSON.stringify(CONFIG.webrtcCameras || [])}`;
+    const camSig = `${getLang()}|${typeof getEffectiveUiStyle === 'function' ? getEffectiveUiStyle() : 'classic'}|${canUseGo2rtc()}|${go2rtcState.modeOverride}|${CONFIG.go2rtcHost || ''}|${CONFIG.camCols || 'auto'}|${ui.editMode}|${JSON.stringify(CONFIG.webrtcCameras || [])}`;
     const existingCamRoot = document.getElementById('kameras-root');
     if (existingCamRoot && existingCamRoot.dataset.camSig === camSig) {
       // Kamera-Seite ist bereits gerendert und unverändert -> laufende Kamera-Streams nicht neu laden!
@@ -486,6 +512,7 @@ function render() {
           <div id="mtabs-slot">${mtabs()}</div>
           ${kamerasView()}
         </main>
+        <div id="hp-dock-slot" style="display:contents"></div>
         ${DEMO ? `<div class="demo">${tr('DEMO-MODUS – keine Verbindung zu Home Assistant', 'DEMO MODE – no connection to Home Assistant')}</div>` : ''}`;
       initCamObserver();
     }
@@ -525,12 +552,21 @@ function render() {
           <div id="mtabs-slot">${mtabs()}</div>
           <div id="subpage-content">${pageHtml}</div>
         </main>
+        <div id="hp-dock-slot" style="display:contents"></div>
         ${DEMO ? `<div class="demo">${tr('DEMO-MODUS – keine Verbindung zu Home Assistant', 'DEMO MODE – no connection to Home Assistant')}</div>` : ''}`;
       const subContent = document.getElementById('subpage-content');
       if (subContent) subContent._lastHtml = pageHtml;
     }
   }
 
+  const dockSlot = document.getElementById('hp-dock-slot');
+  if (dockSlot) {
+    const nextDock = (typeof getEffectiveUiStyle === 'function' && getEffectiveUiStyle() === 'hauspanel') ? hauspanelBottomDock() : '';
+    if (dockSlot._lastHtml !== nextDock) {
+      dockSlot._lastHtml = nextDock;
+      dockSlot.innerHTML = nextDock;
+    }
+  }
   const newMain = document.querySelector('.main'), newSide = document.querySelector('.side');
   if (newMain) newMain.scrollTop = mainScroll;
   if (newSide) newSide.scrollTop = sideScroll;
@@ -716,15 +752,16 @@ function tick(force) {
   if (DEMO && getHass()) {
     ensureHassLiveSync();
   }
+  const effStyle = typeof getEffectiveUiStyle === 'function' ? getEffectiveUiStyle() : 'classic';
   if (ui.view === 'kameras') {
-    const camSig = `#kameras:${getLang()}:${canUseGo2rtc()}:${go2rtcState.modeOverride}:${ui.editMode}:${CONFIG.camCols}`;
+    const camSig = `#kameras:${getLang()}:${effStyle}:${canUseGo2rtc()}:${go2rtcState.modeOverride}:${ui.editMode}:${CONFIG.camCols}`;
     if (force || lastSig !== camSig) { lastSig = camSig; render(); }
     return;
   }
   if (coverDrag.active) return;
   const spRev = (typeof sportsHubState !== 'undefined' && sportsHubState.rev) || 0;
   const sig = ENTITIES.map(id => { const s = S(id); if (!s) return '-'; const a = s.attributes || {}; return [s.state, a.temperature, a.current_temperature, a.humidity, a.wind_speed, a.pressure, a.precipitation, a.hvac_action, a.current_position, a.fan_mode, a.preset_mode, a.percentage, a.brightness, a.color_temp_kelvin, a.volume_level, a.battery_level, a.battery].join('|'); }).join(';')
-    + `#${getLang()}:${ui.room}${ui.view}${ui.showAll}${ui.editMode}${ui.profileMenuOpen}${ui.seriesVer}:${spRev}:${homeCalendarState.loadedAt}:${homeCalendarState.rev}:${homeCalendarState.monthOffset}:${homeCalendarState.selectedDateKey}:${CONFIG.calendarHomeStyle}:${CONFIG.calendarPageStyle}${weatherForecastState.loadedAt}${ui.unlockArmedUntil > Date.now()}:${canUseGo2rtc()}:${go2rtcState.modeOverride}`;
+    + `#${getLang()}:${effStyle}:${ui.room}${ui.view}${ui.showAll}${ui.editMode}${ui.profileMenuOpen}${ui.seriesVer}:${spRev}:${homeCalendarState.loadedAt}:${homeCalendarState.rev}:${homeCalendarState.monthOffset}:${homeCalendarState.selectedDateKey}:${CONFIG.calendarHomeStyle}:${CONFIG.calendarPageStyle}${weatherForecastState.loadedAt}${ui.unlockArmedUntil > Date.now()}:${canUseGo2rtc()}:${go2rtcState.modeOverride}`;
   if (force || sig !== lastSig) { lastSig = sig; render(); }
   if (typeof MediaHubWidget !== 'undefined') MediaHubWidget.updateAll();
 }
@@ -752,6 +789,15 @@ function runtimeTick() {
     const tEl = document.getElementById('hub-time');
     if (dEl) dEl.textContent = fmtDT(now, loc, { timeZone: tz, weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
     if (tEl) tEl.textContent = fmtDT(now, loc, { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+  const hpDateEl = document.getElementById('hp-side-date');
+  const hpTimeEl = document.getElementById('hp-side-time');
+  if (hpDateEl || hpTimeEl) {
+    const now = new Date(nowMs);
+    const tz = CONFIG.dateTimeTimeZone || 'Europe/Berlin';
+    const loc = getLang() === 'en' ? 'en-US' : (CONFIG.dateTimeLocale || 'de-DE');
+    if (hpDateEl) hpDateEl.textContent = fmtDT(now, loc, { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric' });
+    if (hpTimeEl) hpTimeEl.textContent = fmtDT(now, loc, { timeZone: tz, hour: '2-digit', minute: '2-digit' });
   }
 }
 
@@ -1238,7 +1284,9 @@ document.addEventListener('click', ev => {
       startRoom: '',
       returnToStartMins: 0,
       kioskOverride: 'global',
-      screensaverOverride: 'global'
+      screensaverOverride: 'global',
+      performanceOverride: 'global',
+      uiStyleOverride: 'global'
     });
     renderCfgModal(true);
     toast('Endgeräte-Profil auf globale Standardwerte zurückgesetzt');
@@ -2289,6 +2337,35 @@ document.addEventListener('click', ev => {
     const e = el.dataset.e, p = el.dataset.p, s = S(e), a = (s && s.attributes) || {}, modes = a.preset_modes || [];
     const offMode = modes.includes('none') ? 'none' : (modes.find(x => x !== p) || 'none');
     call('climate', 'set_preset_mode', { entity_id: e, preset_mode: a.preset_mode === p ? offMode : p });
+    return;
+  }
+  if (act === 'hpBackHome') {
+    ui.room = 0;
+    tick(true);
+    return;
+  }
+  if (act === 'hpRoomToggleLights') {
+    if (ev.stopPropagation) ev.stopPropagation();
+    const rObj = (CONFIG.rooms || [])[+el.dataset.i];
+    if (rObj && typeof getRoomBentoData === 'function') {
+      const bd = getRoomBentoData(rObj, +el.dataset.i);
+      const targets = bd.lightEntities.length ? bd.lightEntities : bd.devEntities;
+      if (targets.length) {
+        const turnOff = bd.lightsTotal > 0 ? bd.lightsOn > 0 : bd.devsOn > 0;
+        call('homeassistant', turnOff ? 'turn_off' : 'turn_on', { entity_id: targets });
+      }
+    }
+    return;
+  }
+  if (act === 'hpRoomToggleCovers') {
+    if (ev.stopPropagation) ev.stopPropagation();
+    const rObj = (CONFIG.rooms || [])[+el.dataset.i];
+    if (rObj && typeof getRoomBentoData === 'function') {
+      const bd = getRoomBentoData(rObj, +el.dataset.i);
+      if (bd.coverEntities.length) {
+        call('cover', bd.coversOpen > 0 ? 'close_cover' : 'open_cover', { entity_id: bd.coverEntities });
+      }
+    }
     return;
   }
   if (act === 'room') { ui.room = +el.dataset.i; }

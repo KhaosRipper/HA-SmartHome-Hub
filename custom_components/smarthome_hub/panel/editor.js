@@ -611,6 +611,10 @@ function renderCfgModal(preserveScroll = true) {
         ['32px', 'Kompakt-Rund (32px)'],
         ['40px', 'Pill-Style / Organisch (40px)']
       ].map(([v, l]) => `<option value="${v}" ${(th.radius || '22px') === v ? 'selected' : ''}>${l}</option>`).join(''), `data-cpath="theme.radius"`)}
+      ${sel(t('cfg.ui_style'), [
+        ['classic', t('cfg.ui_style_classic')],
+        ['hauspanel', t('cfg.ui_style_hauspanel')]
+      ].map(([v, l]) => `<option value="${v}" ${(th.uiStyle || 'classic') === v ? 'selected' : ''}>${esc(l)}</option>`).join(''), `data-cpath="theme.uiStyle"`)}
       ${sel('Abstands-Dichte (Layout)', [
         ['compact', 'Kompakt (mehr Inhalt auf Wandtablets)'],
         ['normal', 'Standard (ausgewogen)'],
@@ -742,6 +746,11 @@ function renderCfgModal(preserveScroll = true) {
           ['on', t('cfg.perf_on')],
           ['off', t('cfg.perf_off')]
         ].map(([v, l]) => `<option value="${v}" ${(dp.performanceOverride || 'global') === v ? 'selected' : ''}>${esc(l)}</option>`).join(''), `data-devprof-k="performanceOverride"`)}
+        ${sel(t('cfg.ui_style_override'), [
+          ['global', `🌐 ${t('cfg.lang_global')}`],
+          ['classic', t('cfg.ui_style_classic')],
+          ['hauspanel', t('cfg.ui_style_hauspanel')]
+        ].map(([v, l]) => `<option value="${v}" ${(dp.uiStyleOverride || 'global') === v ? 'selected' : ''}>${esc(l)}</option>`).join(''), `data-devprof-k="uiStyleOverride"`)}
         ${fld('Auto-Rückkehr zur Startansicht nach Inaktivität (Minuten, 0 = Aus)', `type="number" min="0" max="120" data-devprof-k="returnToStartMins" value="${dp.returnToStartMins || 0}"`)}
       </div>
       <div style="margin-top:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
@@ -750,7 +759,7 @@ function renderCfgModal(preserveScroll = true) {
       </div>`;
     })(), true, (() => {
       const dp = typeof getDeviceProfile === 'function' ? getDeviceProfile() : {};
-      const hasCustom = dp.deviceName || dp.startView || dp.startRoom || (dp.kioskOverride && dp.kioskOverride !== 'global') || (dp.screensaverOverride && dp.screensaverOverride !== 'global') || (dp.language && dp.language !== 'global');
+      const hasCustom = dp.deviceName || dp.startView || dp.startRoom || (dp.kioskOverride && dp.kioskOverride !== 'global') || (dp.screensaverOverride && dp.screensaverOverride !== 'global') || (dp.performanceOverride && dp.performanceOverride !== 'global') || (dp.uiStyleOverride && dp.uiStyleOverride !== 'global') || (dp.language && dp.language !== 'global');
       return hasCustom
         ? `<span class="cfg-badge-page">📱 ${esc(dp.deviceName || tr('Geräte-Profil aktiv', 'Device profile active'))}</span>`
         : `<span class="cfg-badge-off">🌐 ${tr('Globaler Standard', 'Global default')}</span>`;

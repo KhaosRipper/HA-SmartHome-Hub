@@ -3,7 +3,7 @@
    Icons, Helfer, State, HA-Bridge, Theme, Kiosk, PIN & Konfigurations-Speicher
    ========================================================================== */
 
-const VERSION = '3.8.0';
+const VERSION = '3.9.0';
 
 /* ---------- Mehrsprachigkeit (i18n: Deutsch & Englisch) ---------- */
 const I18N = {
@@ -386,6 +386,21 @@ const I18N = {
     'cfg.perf_override': 'Performance-Modus auf diesem Gerät',
     'cfg.perf_on': '⚡ Auf diesem Gerät IMMER Performance-Modus (Ohne Blur/Animationen)',
     'cfg.perf_off': '✨ Auf diesem Gerät IMMER volle Optik (Mit Blur/Animationen)',
+    'cfg.ui_style': 'Oberflächen-Stil (Look & Layout)',
+    'cfg.ui_style_classic': 'Classic Dark (Standard)',
+    'cfg.ui_style_hauspanel': 'HausPanel (Bento, Pills & Raum-Kacheln)',
+    'cfg.ui_style_override': 'Oberflächen-Stil auf diesem Gerät',
+    'hp.rooms': 'Räume',
+    'hp.scenes': 'Szenen',
+    'hp.security': 'Sicherheit',
+    'hp.today': 'Heute',
+    'hp.all_off': 'Alles aus',
+    'hp.no_lights': 'Keine Lichter',
+    'hp.lights_on_short': '{on} von {total} an',
+    'hp.covers_open_short': '{on} von {total} offen',
+    'hp.all_closed': 'Alle zu',
+    'hp.active_count': '{n} aktiv',
+    'hp.back_home': '← Alle Räume',
     'chart.current': 'Aktuell',
     'chart.min': 'Minimum',
     'chart.max': 'Maximum',
@@ -974,6 +989,21 @@ const I18N = {
     'cfg.perf_override': 'Performance Mode on this device',
     'cfg.perf_on': '⚡ ALWAYS Performance Mode on this device (No blur/animations)',
     'cfg.perf_off': '✨ ALWAYS full visuals on this device (With blur/animations)',
+    'cfg.ui_style': 'UI Style (Look & Layout)',
+    'cfg.ui_style_classic': 'Classic Dark (Default)',
+    'cfg.ui_style_hauspanel': 'HausPanel (Bento, Pills & Room Tiles)',
+    'cfg.ui_style_override': 'UI Style on this device',
+    'hp.rooms': 'Rooms',
+    'hp.scenes': 'Scenes',
+    'hp.security': 'Security',
+    'hp.today': 'Today',
+    'hp.all_off': 'All off',
+    'hp.no_lights': 'No lights',
+    'hp.lights_on_short': '{on} of {total} on',
+    'hp.covers_open_short': '{on} of {total} open',
+    'hp.all_closed': 'All closed',
+    'hp.active_count': '{n} active',
+    'hp.back_home': '← All Rooms',
     'chart.current': 'Current',
     'chart.min': 'Minimum',
     'chart.max': 'Maximum',
@@ -1219,6 +1249,7 @@ const DEFAULT_DE_TO_EN = {
   'Familie': 'Family',
   'Hausbesitzer': 'Homeowner',
   '🚨 Bedingte Warn-Karten': '🚨 Conditional Alert Cards',
+  '🏡 Raum-Übersicht (Bento-Kacheln)': '🏡 Rooms Overview (Bento Tiles)',
   '🖼️ Raum-Banner (Hero & Kamera)': '🖼️ Room Banner (Hero & Camera)',
   '👥 Familien-Präsenz': '👥 Family Presence',
   '⚡ Szenen & Routinen': '⚡ Scenes & Routines',
@@ -1525,6 +1556,7 @@ function calcAbsoluteHumidity(t, rh) {
 function DEFAULT_DASHBOARD_LAYOUT() {
   return [
     { id: 'alerts',           label: '🚨 Bedingte Warn-Karten',           col: 1, show: true,  scope: 'all',  cfgTab: 'kameras' },
+    { id: 'rooms_bento',      label: '🏡 Raum-Übersicht (Bento-Kacheln)', col: 'full', show: false, scope: 'home', cfgTab: 'raeume' },
     { id: 'hero',             label: '🖼️ Raum-Banner (Hero & Kamera)',    col: 1, show: true,  scope: 'all',  cfgTab: 'raeume' },
     { id: 'presence',         label: '👥 Familien-Präsenz',               col: 1, show: true,  scope: 'all',  cfgTab: 'allgemein' },
     { id: 'quick_routines',   label: '⚡ Szenen & Routinen',               col: 1, show: true,  scope: 'home', cfgTab: 'allgemein' },
@@ -1929,6 +1961,7 @@ function ensureConfigDefaults(cfg) {
   if (cfg.theme.activityColor === undefined) cfg.theme.activityColor = '';
   if (cfg.theme.dateTimeColor === undefined) cfg.theme.dateTimeColor = '';
   if (cfg.theme.performanceMode === undefined) cfg.theme.performanceMode = false;
+  if (!['classic', 'hauspanel'].includes(cfg.theme.uiStyle)) cfg.theme.uiStyle = 'classic';
 
   if (!cfg.dateTimeSize) cfg.dateTimeSize = 13;
   if (!cfg.dashboardCols) cfg.dashboardCols = '2-asym';
@@ -2348,6 +2381,9 @@ function applyTheme() {
   if (document.documentElement.classList && typeof getEffectivePerformanceMode === 'function') {
     document.documentElement.classList.toggle('perf-mode', getEffectivePerformanceMode());
   }
+  if (document.documentElement.classList && typeof getEffectiveUiStyle === 'function') {
+    document.documentElement.classList.toggle('style-hauspanel', getEffectiveUiStyle() === 'hauspanel');
+  }
 }
 
 function syncHASidebarDOM(title, icon) {
@@ -2464,7 +2500,7 @@ let _deviceProfileRaw = undefined;
 let _deviceProfileCache = null;
 
 function _defaultDeviceProfile() {
-  return { deviceName: '', startView: '', startRoom: '', returnToStartMins: 0, kioskOverride: 'global', screensaverOverride: 'global', performanceOverride: 'global', language: 'global' };
+  return { deviceName: '', startView: '', startRoom: '', returnToStartMins: 0, kioskOverride: 'global', screensaverOverride: 'global', performanceOverride: 'global', uiStyleOverride: 'global', language: 'global' };
 }
 
 function getDeviceProfile() {
@@ -2481,6 +2517,7 @@ function getDeviceProfile() {
       kioskOverride: parsed.kioskOverride || 'global',
       screensaverOverride: parsed.screensaverOverride || 'global',
       performanceOverride: parsed.performanceOverride || 'global',
+      uiStyleOverride: parsed.uiStyleOverride || 'global',
       language: parsed.language || 'global'
     };
     return _deviceProfileCache;
@@ -2502,6 +2539,7 @@ function saveDeviceProfile(prof) {
   applyKioskMode(getEffectiveKioskMode());
   if (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList) {
     document.documentElement.classList.toggle('perf-mode', getEffectivePerformanceMode());
+    document.documentElement.classList.toggle('style-hauspanel', getEffectiveUiStyle() === 'hauspanel');
   }
   return clean;
 }
@@ -2511,6 +2549,12 @@ function getEffectivePerformanceMode() {
   if (prof.performanceOverride === 'on') return true;
   if (prof.performanceOverride === 'off') return false;
   return !!(CONFIG && CONFIG.theme && CONFIG.theme.performanceMode);
+}
+
+function getEffectiveUiStyle() {
+  const prof = getDeviceProfile();
+  if (prof.uiStyleOverride === 'hauspanel' || prof.uiStyleOverride === 'classic') return prof.uiStyleOverride;
+  return (CONFIG && CONFIG.theme && CONFIG.theme.uiStyle === 'hauspanel') ? 'hauspanel' : 'classic';
 }
 
 function getEffectiveKioskMode() {

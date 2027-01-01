@@ -36,7 +36,8 @@ const EMPTY_CONFIG = {
     nameColor: "",
     activityColor: "",
     dateTimeColor: "",
-    performanceMode: false
+    performanceMode: false,
+    uiStyle: "classic"
   },
 
   dashboardLayoutMode: "columns",
