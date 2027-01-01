@@ -475,6 +475,9 @@ function closeLB() {
 /* ---------- Kamera-Grid-Ansicht (IntersectionObserver + Auto-Fallback) ---------- */
 let camObserver = null;
 const camCardTimers = new WeakMap();
+const camWrapPeers = new WeakMap();
+// Reset only on reload; prevents repeated failed CORS/404 WebRTC POSTs across 6+ camera tiles
+let go2rtcNativeWebrtcBlocked = false;
 
 function clearCamWrapTimer(wrap) {
   const t = camCardTimers.get(wrap);
@@ -484,12 +487,119 @@ function clearCamWrapTimer(wrap) {
   }
 }
 
+function clearCamWrapPeer(wrap) {
+  const p = camWrapPeers.get(wrap);
+  if (!p) return;
+  camWrapPeers.delete(wrap);
+  if (p.timer) clearTimeout(p.timer);
+  try { p.abortCtrl.abort(); } catch (_) {}
+  try { p.pc.close(); } catch (_) {}
+}
+
 function clearCamWrapMedia(wrap) {
   clearCamWrapTimer(wrap);
+  clearCamWrapPeer(wrap);
+  const vid = wrap.querySelector('video');
+  if (vid) {
+    try { vid.pause(); } catch (_) {}
+    vid.srcObject = null;
+  }
   const ifr = wrap.querySelector('iframe');
   if (ifr) ifr.src = 'about:blank';
   const img = wrap.querySelector('img');
   if (img) { img.onerror = null; img.removeAttribute('src'); }
+}
+
+function mountCamIframe(wrap, streamUrl, badge) {
+  if (!wrap || !wrap.isConnected) return;
+  clearCamWrapTimer(wrap);
+  clearCamWrapPeer(wrap);
+  const iframe = document.createElement('iframe');
+  iframe.src = streamUrl;
+  iframe.allow = 'autoplay; fullscreen';
+  iframe.setAttribute('allowfullscreen', 'true');
+  iframe.setAttribute('scrolling', 'no');
+  wrap.innerHTML = '';
+  wrap.appendChild(iframe);
+  if (badge) { badge.className = 'cam-badge live'; badge.textContent = '● LIVE (RTC)'; }
+}
+
+function mountGo2rtcNativeVideo(wrap, host, streamName, fallbackUrl, badge) {
+  if (go2rtcNativeWebrtcBlocked || typeof RTCPeerConnection === 'undefined' || !host || !streamName) {
+    mountCamIframe(wrap, fallbackUrl, badge);
+    return;
+  }
+  clearCamWrapTimer(wrap);
+  clearCamWrapPeer(wrap);
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  const abortCtrl = new AbortController();
+  const video = document.createElement('video');
+  video.autoplay = true;
+  video.playsInline = true;
+  video.muted = true;
+  video.setAttribute('playsinline', '');
+  video.setAttribute('muted', '');
+  wrap.innerHTML = '';
+  wrap.appendChild(video);
+  if (badge) { badge.className = 'cam-badge live'; badge.textContent = '● LIVE (RTC)'; }
+
+  const fallback = (blockNative) => {
+    if (abortCtrl.signal.aborted || !wrap.isConnected) return;
+    if (blockNative) go2rtcNativeWebrtcBlocked = true;
+    clearCamWrapPeer(wrap);
+    mountCamIframe(wrap, fallbackUrl, badge);
+  };
+
+  const timer = setTimeout(() => fallback(false), 4500);
+  const peerState = { pc, abortCtrl, timer };
+  camWrapPeers.set(wrap, peerState);
+
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  pc.addTransceiver('audio', { direction: 'recvonly' });
+  pc.ontrack = (ev) => {
+    if (abortCtrl.signal.aborted || !wrap.isConnected) return;
+    if (ev.streams && ev.streams[0] && video.srcObject !== ev.streams[0]) {
+      video.srcObject = ev.streams[0];
+      video.play().catch(() => {});
+    }
+    if (peerState.timer) { clearTimeout(peerState.timer); peerState.timer = null; }
+  };
+
+  (async () => {
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      if (pc.iceGatheringState !== 'complete') {
+        await new Promise((resolve) => {
+          const done = () => {
+            clearTimeout(gatherTimer);
+            pc.removeEventListener('icegatheringstatechange', onState);
+            resolve();
+          };
+          const onState = () => { if (pc.iceGatheringState === 'complete') done(); };
+          const gatherTimer = setTimeout(done, 600);
+          pc.addEventListener('icegatheringstatechange', onState);
+        });
+      }
+      if (abortCtrl.signal.aborted || !wrap.isConnected) return;
+      const res = await fetch(`${host}/api/webrtc?src=${encodeURIComponent(streamName)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/sdp' },
+        body: pc.localDescription ? pc.localDescription.sdp : offer.sdp,
+        signal: abortCtrl.signal
+      });
+      if (!res.ok) {
+        fallback(res.status === 403 || res.status === 404);
+        return;
+      }
+      const answerSdp = await res.text();
+      if (abortCtrl.signal.aborted || !wrap.isConnected) return;
+      await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+    } catch (err) {
+      if (abortCtrl.signal.aborted || !wrap.isConnected) return;
+      fallback(err && (err.name === 'TypeError' || err.name === 'SecurityError'));
+    }
+  })();
 }
 
 function teardownCamObserver() {
@@ -512,16 +622,9 @@ function initCamObserver() {
 
       if (entry.isIntersecting) {
         if (streamUrl && canUseGo2rtc()) {
-          if (!wrap.querySelector('iframe')) {
-            clearCamWrapTimer(wrap);
-            const iframe = document.createElement('iframe');
-            iframe.src = streamUrl;
-            iframe.allow = 'autoplay; fullscreen';
-            iframe.setAttribute('allowfullscreen', 'true');
-            iframe.setAttribute('scrolling', 'no');
-            wrap.innerHTML = '';
-            wrap.appendChild(iframe);
-            if (badge) { badge.className = 'cam-badge live'; badge.textContent = '● LIVE (RTC)'; }
+          if (!wrap.querySelector('iframe, video')) {
+            const host = String(CONFIG.go2rtcHost || '').trim().replace(/\/+$/, '');
+            mountGo2rtcNativeVideo(wrap, host, wrap.dataset.stream || '', streamUrl, badge);
           }
         } else if (camEntity) {
           if (!wrap.querySelector('img')) {
@@ -593,7 +696,7 @@ function kamerasView() {
           <button type="button" class="expand" data-act="camCardBig" data-webrtc="${esc(resolvedStream)}" data-cam="${esc(resolvedEntity)}" data-title="${esc(camName)}" title="${t('cam.fullscreen')}">${ic('expand', 14)} ${t('cam.fullscreen')}</button>
         </div>
       </div>
-      <div class="cam-wrap" data-src="${esc(srcUrl)}" data-entity="${esc(resolvedEntity)}">
+      <div class="cam-wrap" data-src="${esc(srcUrl)}" data-stream="${esc(resolvedStream)}" data-entity="${esc(resolvedEntity)}">
         <div class="cam-placeholder">${ic('camera', 26)}<span>${t('cam.connecting')}</span></div>
       </div>
     </section></div>`;

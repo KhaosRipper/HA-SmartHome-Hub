@@ -491,6 +491,10 @@ function render() {
         if (overlaySlot._lastSig !== nextSig) {
           overlaySlot._lastSig = nextSig;
           overlaySlot.innerHTML = nextOv;
+          const activePill = overlaySlot.querySelector('.pills .pill.on');
+          if (activePill && activePill.parentElement && activePill.parentElement.scrollWidth > activePill.parentElement.clientWidth) {
+            activePill.scrollIntoView({ behavior: 'auto', inline: 'nearest', block: 'nearest' });
+          }
         }
       }
       syncHeroMedia(r);
@@ -572,6 +576,7 @@ function render() {
   if (newMain) newMain.scrollTop = mainScroll;
   if (newSide) newSide.scrollTop = sideScroll;
   mountPFC();
+  scheduleStickySync();
   if (typeof MediaHubWidget !== 'undefined') MediaHubWidget.mountAll();
   if (typeof runtimeTick === 'function') runtimeTick();
 
@@ -581,6 +586,41 @@ function render() {
     else if (sm.mode === 'lgrpDetail') renderLightGroupModal();
   }
 }
+
+/* ---------- Sticky kurze Spalten auf Dashboard & mehrspaltigen Unterseiten ---------- */
+let _stickySyncRaf = 0;
+function syncStickyColumns() {
+  const mainEl = document.querySelector('.main');
+  if (!mainEl) return;
+  const grid = document.querySelector('#dash-grid.grid:not(.dash-grid-12)') || mainEl.querySelector('.grid:not(.dash-grid-12)');
+  if (!grid) return;
+  const cols = Array.from(grid.children).filter(el => el.classList && el.classList.contains('col'));
+  const clearAll = () => cols.forEach(c => { c.style.position = ''; c.style.top = ''; });
+  if (cols.length < 2 || Math.abs(cols[0].offsetTop - cols[1].offsetTop) > 8) {
+    clearAll();
+    return;
+  }
+  const mainH = mainEl.clientHeight;
+  const maxH = Math.max(...cols.map(c => c.offsetHeight));
+  cols.forEach(c => {
+    const h = c.offsetHeight;
+    if (h > 0 && h < maxH - 60) {
+      c.style.position = 'sticky';
+      c.style.top = Math.min(0, mainH - h - 24) + 'px';
+    } else {
+      c.style.position = '';
+      c.style.top = '';
+    }
+  });
+}
+function scheduleStickySync() {
+  if (_stickySyncRaf) return;
+  _stickySyncRaf = requestAnimationFrame(() => {
+    _stickySyncRaf = 0;
+    syncStickyColumns();
+  });
+}
+window.addEventListener('resize', scheduleStickySync);
 
 /* ---------- Lazy-Loader für den Konfigurator & Runtime-Einstellungs-Handler ---------- */
 let _editorLoadPromise = null;

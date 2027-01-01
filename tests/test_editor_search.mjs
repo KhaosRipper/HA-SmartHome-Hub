@@ -203,12 +203,12 @@ const initPySrc = fs.readFileSync('custom_components/smarthome_hub/__init__.py',
 const gitignoreSrc = fs.readFileSync('.gitignore', 'utf8');
 
 // Version consistency across manifest.json, __init__.py, core.js, and index.html
-assert.equal(manifestObj.version, '3.9.1', 'manifest.json version must be 3.9.1');
-assert.match(initPySrc, /VERSION\s*=\s*"3\.9\.1"/, '__init__.py VERSION must be 3.9.1');
-assert.match(coreSrc, /const VERSION\s*=\s*'3\.9\.1'/, 'core.js VERSION must be 3.9.1');
-assert.doesNotMatch(indexSrc, /\?v=(3\.[345678]\.|3\.9\.0)/, 'index.html must not contain old version query params');
-const vMatches = indexSrc.match(/\?v=3\.9\.1/g) || [];
-assert.equal(vMatches.length, 11, 'All 11 eager assets in index.html must use ?v=3.9.1');
+assert.equal(manifestObj.version, '3.9.2', 'manifest.json version must be 3.9.2');
+assert.match(initPySrc, /VERSION\s*=\s*"3\.9\.2"/, '__init__.py VERSION must be 3.9.2');
+assert.match(coreSrc, /const VERSION\s*=\s*'3\.9\.2'/, 'core.js VERSION must be 3.9.2');
+assert.doesNotMatch(indexSrc, /\?v=(3\.[345678]\.|3\.9\.[01])/, 'index.html must not contain old version query params');
+const vMatches = indexSrc.match(/\?v=3\.9\.2/g) || [];
+assert.equal(vMatches.length, 11, 'All 11 eager assets in index.html must use ?v=3.9.2');
 assert.doesNotMatch(indexSrc, /src="editor\.js/, 'editor.js must be lazy-loaded, not eager in index.html');
 assert.match(appSrc, /function ensureEditorLoaded\(/, 'app.js must provide ensureEditorLoaded()');
 assert.match(cssSrc, /html\.perf-mode\s+\.card/, 'style.css must define html.perf-mode rules');
@@ -708,4 +708,18 @@ const devNoPwrHtml = calSandbox.devicesCard(null, 'Geräteübersicht', 'geraete'
 assert.ok(devNoPwrHtml.includes('tr-compact'), 'devicesCard must use tr-compact when no power/energy entities exist');
 assert.ok(!devNoPwrHtml.includes('>Leistung<') && !devNoPwrHtml.includes('>Heute<'), 'devicesCard must hide empty Leistung/Heute columns');
 
-console.log('test_editor_search, v3.4.0, v3.5.0, v3.8.0, v3.9.0, v3.9.1 & i18n self-tests: ALL PASSED');
+// 11. v3.9.2 Self-Test: Tablet Pills, Masonry cols-custom, Sticky Columns, F1 2-Col Standings, Native WebRTC Video, Calendar Switcher
+assert.match(cssSrc, /@media\s*\(max-width:\s*760px\)\s*\{\s*\.hero-banner\s+\.pills\{flex-wrap:nowrap/, 'hero-banner .pills nowrap must apply only <= 760px');
+assert.match(appSrc, /activePill\.scrollIntoView\(/, 'app.js must scroll active room pill into view when overflowing');
+assert.match(cssSrc, /\.kgrid\.cols-custom\{column-count:var\(--custom-cols,3\)\}/, 'style.css must enable masonry for .kgrid.cols-custom');
+assert.match(viewsSrc, /parsed\.cols === 2 \? 'kgrid cols-custom cols-2'/, 'klimaView must emit cols-2 class for 2-column masonry cap');
+assert.match(appSrc, /function syncStickyColumns\(/, 'app.js must define syncStickyColumns()');
+assert.match(cssSrc, /\.f1-driver-grid\{display:grid;grid-auto-flow:column/, 'style.css must define 2-column F1 standings grid');
+assert.match(viewsSrc, /f1-driver-grid" style="--f1-half:/, 'f1StandingsCard must render f1-driver-grid with --f1-half');
+assert.match(cssSrc, /\.cam-wrap iframe,\.cam-wrap img,\.cam-wrap video\{/, 'style.css must size native camera <video> inside .cam-wrap');
+assert.match(cameraSrc, /function mountGo2rtcNativeVideo\(/, 'camera.js must provide mountGo2rtcNativeVideo()');
+assert.match(cameraSrc, /function mountCamIframe\(/, 'camera.js must keep mountCamIframe() fallback');
+assert.match(cameraSrc, /data-stream="\$\{esc\(resolvedStream\)\}"/, 'kamerasView must include data-stream on .cam-wrap');
+assert.match(cssSrc, /@container\s*\(max-width:\s*440px\)\s*\{\s*\.cal-switcher/, 'style.css must keep .cal-switcher on one row inside narrow cards');
+
+console.log('test_editor_search, v3.4.0, v3.5.0, v3.8.0, v3.9.0, v3.9.1, v3.9.2 & i18n self-tests: ALL PASSED');

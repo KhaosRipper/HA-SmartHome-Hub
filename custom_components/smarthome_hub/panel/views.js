@@ -1572,7 +1572,9 @@ function kDevice(d) {
 function klimaView() {
   const colsRaw = String(CONFIG.klimaCols || 'auto');
   const parsed = parseColsMode(colsRaw, 'auto', 2);
-  const gridCls = parsed.mode === 'cols' ? 'kgrid cols-custom' : 'kgrid';
+  const gridCls = parsed.mode === 'cols'
+    ? (parsed.cols === 1 ? 'kgrid cols-1' : parsed.cols === 2 ? 'kgrid cols-custom cols-2' : 'kgrid cols-custom')
+    : 'kgrid';
   const gridStyle = parsed.mode === 'cols' ? `style="--custom-cols:${parsed.cols}"` : '';
   const visibleRooms = (CONFIG.climateRooms || []).map((r, i) => ({ r, i })).filter(({ r }) => r.show !== false || ui.editMode);
   const cards = visibleRooms.map(({ r, i }) => {
@@ -2574,12 +2576,13 @@ function f1StandingsCard(w) {
     </div>`;
   }).join('');
 
-  return `<section class="f1-card" style="padding:0">
+  const half = Math.max(1, Math.ceil(list.length / 2));
+  return `<section class="f1-card f1-standings-card" style="padding:0">
     <div style="padding:16px;background:rgba(255,255,255,.02);border-bottom:1px solid var(--line);text-align:center">
       <div style="font-size:18px;font-weight:700;letter-spacing:1px;text-transform:uppercase">${t('sports.standings')}</div>
       <div class="mut sm" style="letter-spacing:2px;margin-top:2px">SEASON ${esc(a.season || '2026')}</div>
     </div>
-    <div style="display:flex;flex-direction:column;padding:8px 16px 16px">${rows}</div>
+    <div class="f1-driver-grid" style="--f1-half:${half}">${rows}</div>
   </section>`;
 }
 
